@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import type { Health } from '../api/types/Health';
 import type { Outcome } from '../api/types/Outcome';
+import type { Runtime } from '../api/types/Runtime';
 import type { WorkerState } from '../api/types/WorkerState';
 
 export function Card({ title, actions, children, className = '' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
@@ -271,6 +272,15 @@ export function HealthBadge({ health }: { health: Health }) {
 }
 
 /** What Polaris is doing with a worker, as icon and word. */
+/** What an application is written in: Laravel Rust or Laravel on PHP. */
+export function RuntimeBadge({ runtime }: { runtime: Runtime }) {
+    return (
+        <span className="rounded border border-hairline px-1.5 py-px font-mono text-[11px] leading-4 text-ink-2">
+            {runtime === 'rust' ? 'Rust' : 'PHP'}
+        </span>
+    );
+}
+
 export function WorkerBadge({ state }: { state: WorkerState }) {
     const looks = {
         running: { icon: <CheckCircle2 size={13} className="text-good" />, label: 'Running' },

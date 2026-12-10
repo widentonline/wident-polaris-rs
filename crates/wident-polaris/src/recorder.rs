@@ -7,8 +7,12 @@ use wident_polaris_api::connector::RunEvent;
 
 use crate::models::JobRun;
 
+/// How far apart two events of one attempt may arrive.
+const SAME_ATTEMPT_SECONDS: i64 = 300;
+
 /// Writes each event as its attempt's row, or folds it into the row another event already wrote:
-/// the two events of a job's failed last attempt may arrive in separate batches.
+/// the two events of a job's failed last attempt may arrive in separate batches, moments apart. A
+/// job retried later runs its first attempt again under the same ID, and gets a row of its own.
 ///
 /// # Errors
 ///
@@ -22,8 +26,14 @@ pub async fn store(app: &str, events: Vec<RunEvent>) -> laravel::Result<usize> {
         }
         let finished_at = Timestamp::from_second(event.finished_at).unwrap_or_else(|_| laravel::now().timestamp());
 
+        let since = Timestamp::from_second(event.finished_at - SAME_ATTEMPT_SECONDS).unwrap_or(finished_at);
         let existing = JobRun::query()
-            .filter(JobRun::app.eq(app) & JobRun::job_id.eq(&event.job_id) & JobRun::attempt.eq(event.attempt))
+            .filter(
+                JobRun::app.eq(app)
+                    & JobRun::job_id.eq(&event.job_id)
+                    & JobRun::attempt.eq(event.attempt)
+                    & JobRun::finished_at.ge(since),
+            )
             .first()
             .await?;
 

@@ -60,6 +60,7 @@ export function api(server: string | null) {
         overview: (name: string) => call<Overview>('GET', app(name, 'overview')),
         workers: (name: string) => call<Worker[]>('GET', app(name, 'workers')),
         restart: (name: string) => call<Done>('POST', app(name, 'restart')),
+        remove: (name: string) => call<Done>('DELETE', app(name)),
 
         queues: (name: string, search: string) => call<QueueSummary[]>('GET', app(name, 'queues'), { search }),
         history: (name: string, connection: string, queue: string, hours: number) =>

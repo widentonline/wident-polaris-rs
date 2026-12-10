@@ -5,16 +5,20 @@
 //! [`Supervisor::shutdown`] once as it stops. A stopped worker finishes the jobs it holds first:
 //! Polaris sends it `SIGTERM`, which `queue:work` traps, and kills it only past the pool's
 //! `stop_timeout`.
+//!
+//! The fleet changes while Polaris runs. An application that joins gets its workers at the next
+//! tick; one whose settings changed has its old workers retired and new ones started; one that
+//! left has its workers retired. Retired workers finish their jobs like any stopping one.
 
 mod process;
 pub mod scaling;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use wident_polaris_api::{Worker, WorkerState};
+use wident_polaris_api::{Runtime, Worker, WorkerState};
 
 use crate::fleet::{AppConfig, Fleet, Pool};
 use process::{Output, Process};
@@ -62,15 +66,26 @@ struct PoolState {
 }
 
 struct AppState {
+    /// The settings its pools were built from.
+    config: Arc<AppConfig>,
     pools: Vec<PoolState>,
     stamp: Option<Stamp>,
     restart_requested: bool,
     deployed_at: Option<i64>,
 }
 
+/// A worker of settings that no longer apply, finishing its jobs.
+struct Retired {
+    app: String,
+    pool: String,
+    stop_timeout: u64,
+    process: Process,
+}
+
 impl AppState {
-    fn new(app: &AppConfig) -> Self {
+    fn new(app: &Arc<AppConfig>) -> Self {
         Self {
+            config: Arc::clone(app),
             pools: app
                 .pools
                 .iter()
@@ -81,11 +96,34 @@ impl AppState {
                     pace: Pace::default(),
                 })
                 .collect(),
-            stamp: stamp(&app.binary),
+            stamp: app.watched().and_then(stamp),
             restart_requested: false,
             deployed_at: None,
         }
     }
+
+    /// Asks every worker to finish its jobs and exit, and hands them over to be watched until
+    /// they do.
+    fn retire(&mut self, name: &str, retired: &mut Vec<Retired>) {
+        for pool in &mut self.pools {
+            let running = pool.slots.iter_mut().filter_map(|slot| slot.process.take());
+            for mut process in running.chain(pool.draining.drain(..)) {
+                process.stop();
+                retired.push(Retired {
+                    app: name.to_owned(),
+                    pool: pool.pool.name.clone(),
+                    stop_timeout: pool.pool.stop_timeout,
+                    process,
+                });
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct State {
+    apps: BTreeMap<String, AppState>,
+    retired: Vec<Retired>,
 }
 
 /// What the supervisor knows of an application's queues, for sizing its pools.
@@ -97,14 +135,14 @@ pub trait Loads {
 /// Every application's workers.
 pub struct Supervisor {
     fleet: Arc<Fleet>,
-    apps: Mutex<BTreeMap<String, AppState>>,
+    state: Mutex<State>,
 }
 
 impl Supervisor {
     pub fn new(fleet: Arc<Fleet>) -> Self {
         Self {
             fleet,
-            apps: Mutex::default(),
+            state: Mutex::default(),
         }
     }
 
@@ -116,24 +154,47 @@ impl Supervisor {
         let Some(config) = self.fleet.get(app) else {
             return false;
         };
-        let mut apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
-        apps.entry(app.to_owned())
-            .or_insert_with(|| AppState::new(config))
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .apps
+            .entry(app.to_owned())
+            .or_insert_with(|| AppState::new(&config))
             .restart_requested = true;
 
         true
     }
 
-    /// One round: notice new binaries, reap exited workers, size the pools and start what is
-    /// missing.
+    /// One round: follow the fleet, notice new binaries, reap exited workers, size the pools and
+    /// start what is missing.
     pub fn tick(&self, loads: &dyn Loads) {
         let now = Instant::now();
-        let mut apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
+        let configs = self.fleet.apps();
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let State { apps, retired } = &mut *guard;
 
-        for config in self.fleet.apps() {
+        let names: HashSet<&str> = configs.iter().map(|config| config.name.as_str()).collect();
+        apps.retain(|name, state| {
+            if names.contains(name.as_str()) {
+                return true;
+            }
+            tracing::info!(target: "wident_polaris", app = %name, "The application left: stopping its workers");
+            state.retire(name, retired);
+            false
+        });
+
+        for config in &configs {
             let state = apps.entry(config.name.clone()).or_insert_with(|| AppState::new(config));
 
-            let current = stamp(&config.binary);
+            if *state.config != **config {
+                tracing::info!(target: "wident_polaris", app = %config.name, "New settings: starting the workers again");
+                state.retire(&config.name, retired);
+                *state = AppState {
+                    deployed_at: Some(laravel::now().timestamp().as_second()),
+                    ..AppState::new(config)
+                };
+            }
+
+            let current = config.watched().and_then(stamp);
             if current.is_some() && state.stamp.is_some() && current != state.stamp {
                 tracing::info!(target: "wident_polaris", app = %config.name, "The binary changed: restarting the workers");
                 state.restart_requested = true;
@@ -160,20 +221,39 @@ impl Supervisor {
                 tend(config, pool, loads.load(&config.name, &pool.pool), now);
             }
         }
+
+        retired.retain_mut(|worker| {
+            if worker.process.exited().is_some() {
+                return false;
+            }
+            if worker
+                .process
+                .stop_requested
+                .is_some_and(|at| now.duration_since(at) >= Duration::from_secs(worker.stop_timeout))
+            {
+                tracing::warn!(target: "wident_polaris", app = %worker.app, pool = %worker.pool, pid = ?worker.process.pid, "A retired worker did not stop in time: killing it");
+                worker.process.kill();
+            }
+            true
+        });
     }
 
     /// Asks every worker to finish its jobs and exit, and waits for them up to `grace`. Workers
     /// still running past it carry on alone until their jobs end.
     pub async fn shutdown(&self, grace: Duration) {
         let mut stopping: Vec<Process> = {
-            let mut apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
-            apps.values_mut()
+            let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let State { apps, retired } = &mut *guard;
+            let mut stopping: Vec<Process> = apps
+                .values_mut()
                 .flat_map(|app| app.pools.iter_mut())
                 .flat_map(|pool| {
                     let running = pool.slots.iter_mut().filter_map(|slot| slot.process.take());
                     running.chain(pool.draining.drain(..)).collect::<Vec<_>>()
                 })
-                .collect()
+                .collect();
+            stopping.extend(retired.drain(..).map(|worker| worker.process));
+            stopping
         };
         stopping.iter_mut().for_each(Process::stop);
 
@@ -191,11 +271,11 @@ impl Supervisor {
 
     /// The application's workers as the dashboard shows them, running ones first.
     pub fn workers(&self, app: &str) -> Vec<Worker> {
-        let apps = self.apps.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(state) = apps.get(app) else {
-            return Vec::new();
-        };
+        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut workers = Vec::new();
+        let Some(state) = guard.apps.get(app) else {
+            return workers;
+        };
 
         for pool in &state.pools {
             let base = |id: String, state: WorkerState| Worker {
@@ -205,6 +285,7 @@ impl Supervisor {
                 concurrency: pool.pool.concurrency,
                 state,
                 pid: None,
+                memory_mb: None,
                 started_at: None,
                 crashes: 0,
                 last_exit: None,
@@ -216,6 +297,7 @@ impl Supervisor {
                 let mut worker = match &slot.process {
                     Some(process) => Worker {
                         pid: process.pid,
+                        memory_mb: process.memory_mb,
                         started_at: Some(process.started_at),
                         ..base(id, WorkerState::Running)
                     },
@@ -231,6 +313,7 @@ impl Supervisor {
             for (index, process) in pool.draining.iter().enumerate() {
                 workers.push(Worker {
                     pid: process.pid,
+                    memory_mb: process.memory_mb,
                     started_at: Some(process.started_at),
                     output: process::lines(&process.output),
                     ..base(
@@ -241,14 +324,32 @@ impl Supervisor {
             }
         }
 
+        let retired = guard.retired.iter().filter(|worker| worker.app == app);
+        for (index, worker) in retired.enumerate() {
+            workers.push(Worker {
+                id: format!("{app}:{}:retired-{}", worker.pool, index + 1),
+                connection: None,
+                queues: Vec::new(),
+                concurrency: 0,
+                state: WorkerState::Stopping,
+                pid: worker.process.pid,
+                memory_mb: worker.process.memory_mb,
+                started_at: Some(worker.process.started_at),
+                crashes: 0,
+                last_exit: None,
+                output: process::lines(&worker.process.output),
+            });
+        }
+
         workers
     }
 
     /// When the application's workers last restarted on new code.
     pub fn deployed_at(&self, app: &str) -> Option<i64> {
-        self.apps
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .apps
             .get(app)
             .and_then(|state| state.deployed_at)
     }
@@ -282,14 +383,35 @@ fn tend(app: &AppConfig, state: &mut PoolState, load: Option<Load>, now: Instant
 
         slot.process = None;
         slot.last_exit = Some(status.to_string());
-        if status.success() {
-            // `--max-jobs` or `--max-time` ran out: a fresh process starts at once.
+        // PHP's worker exits with 12 past its `--memory`, once its job is done.
+        let planned = status.success() || (app.runtime == Runtime::Php && status.code() == Some(12));
+        if planned {
+            // `--max-jobs`, `--max-time` or `--memory` ran out: a fresh process starts at once.
             slot.retry_at = None;
         } else {
             slot.crashes += 1;
             let backoff = Duration::from_secs(1 << slot.crashes.min(6)).min(MAX_BACKOFF);
             slot.retry_at = Some(now + backoff);
             tracing::warn!(target: "wident_polaris", app = %app.name, pool = %pool.name, %status, "A worker exited: starting it again in {}s", backoff.as_secs());
+        }
+    }
+
+    for slot in &mut state.slots {
+        let Some(process) = &mut slot.process else {
+            continue;
+        };
+        let (Some(used), Some(limit)) = (process.measure(), pool.memory) else {
+            continue;
+        };
+        if used <= limit {
+            continue;
+        }
+
+        tracing::info!(target: "wident_polaris", app = %app.name, pool = %pool.name, used, limit, "A worker holds too much memory: replacing it once its jobs are done");
+        slot.last_exit = Some(format!("held {used} MB, over its {limit} MB"));
+        if let Some(mut process) = slot.process.take() {
+            process.stop();
+            state.draining.push(process);
         }
     }
 
@@ -322,7 +444,7 @@ fn tend(app: &AppConfig, state: &mut PoolState, load: Option<Load>, now: Instant
                 slot.crashes += 1;
                 slot.last_exit = Some(format!("could not start: {error}"));
                 slot.retry_at = Some(now + Duration::from_secs(1 << slot.crashes.min(6)).min(MAX_BACKOFF));
-                tracing::error!(target: "wident_polaris", app = %app.name, binary = %app.binary.display(), %error, "Could not start a worker");
+                tracing::error!(target: "wident_polaris", app = %app.name, program = %app.program().display(), %error, "Could not start a worker");
             }
         }
     }

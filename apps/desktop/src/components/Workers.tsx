@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, RotateCw } from 'lucide-react';
+import { ChevronDown, ChevronRight, LogOut, RotateCw } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
 import type { Worker } from '../api/types/Worker';
@@ -6,8 +6,23 @@ import { ago, count } from '../lib/format';
 import { useConfirm } from '../lib/useConfirm';
 import { Button, Card, Code, Empty, Td, Th, WorkerBadge } from './ui';
 
-/** An application's workers, with the last lines each wrote, and a restart of them all. */
-export function Workers({ workers, now, onRestart, busy }: { workers: Worker[]; now: number; onRestart: () => void; busy: boolean }) {
+/**
+ * An application's workers, with the last lines each wrote, a restart of them all, and taking the
+ * application off Polaris.
+ */
+export function Workers({
+    workers,
+    now,
+    onRestart,
+    onRemove,
+    busy,
+}: {
+    workers: Worker[];
+    now: number;
+    onRestart: () => void;
+    onRemove: () => void;
+    busy: boolean;
+}) {
     const [open, setOpen] = useState<string>();
     const [armed, ask] = useConfirm();
 
@@ -15,9 +30,18 @@ export function Workers({ workers, now, onRestart, busy }: { workers: Worker[]; 
         <Card
             title="Workers"
             actions={
-                <Button onClick={() => ask('restart', onRestart)} disabled={busy} title="Each worker finishes its jobs, and a fresh one starts on the code in place">
-                    <RotateCw size={14} /> {armed === 'restart' ? 'Click again to restart them' : 'Restart workers'}
-                </Button>
+                <div className="flex gap-2">
+                    <Button onClick={() => ask('restart', onRestart)} disabled={busy} title="Each worker finishes its jobs, and a fresh one starts on the code in place">
+                        <RotateCw size={14} /> {armed === 'restart' ? 'Click again to restart them' : 'Restart workers'}
+                    </Button>
+                    <Button
+                        onClick={() => ask('remove', onRemove)}
+                        disabled={busy}
+                        title="The workers finish their jobs and stop. The application's next deploy brings it back."
+                    >
+                        <LogOut size={14} /> {armed === 'remove' ? 'Click again to remove it' : 'Remove from Polaris'}
+                    </Button>
+                </div>
             }
         >
             {workers.length === 0 ? (
@@ -30,6 +54,7 @@ export function Workers({ workers, now, onRestart, busy }: { workers: Worker[]; 
                             <Th>State</Th>
                             <Th>Works</Th>
                             <Th right>PID</Th>
+                            <Th right>Memory</Th>
                             <Th right>Started</Th>
                             <Th right>Crashes</Th>
                             <Th>Last exit</Th>
@@ -50,10 +75,13 @@ export function Workers({ workers, now, onRestart, busy }: { workers: Worker[]; 
                                     </Td>
                                     <Td muted>
                                         {worker.queues.length > 0 ? worker.queues.join(', ') : 'default queue'}
-                                        {worker.connection && ` on ${worker.connection}`} · {count(worker.concurrency)} at once
+                                        {worker.connection && ` on ${worker.connection}`} · {worker.concurrency > 0 ? `${count(worker.concurrency)} at once` : 'old settings'}
                                     </Td>
                                     <Td right muted>
                                         {worker.pid ?? '–'}
+                                    </Td>
+                                    <Td right muted>
+                                        {worker.memory_mb === null ? '–' : `${count(worker.memory_mb)} MB`}
                                     </Td>
                                     <Td right muted>
                                         {worker.started_at ? ago(worker.started_at, now) : '–'}
@@ -65,7 +93,7 @@ export function Workers({ workers, now, onRestart, busy }: { workers: Worker[]; 
                                 </tr>
                                 {open === worker.id && (
                                     <tr className="border-b border-hairline last:border-0">
-                                        <td colSpan={7} className="px-4 py-3">
+                                        <td colSpan={8} className="px-4 py-3">
                                             {worker.output.length > 0 ? <Code>{worker.output.join('\n')}</Code> : <span className="text-ink-2">It has written nothing yet.</span>}
                                         </td>
                                     </tr>

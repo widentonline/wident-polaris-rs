@@ -2,14 +2,15 @@
 
 mod common;
 
-use common::{BLOG_TOKEN, SHOP_TOKEN};
+use common::KEY;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use wident_polaris::api::connector::{APP_HEADER, DEPLOYED_PATH, EVENTS_PATH};
-use wident_polaris::api::{self, Health, Outcome, Page, WorkerState};
-use wident_polaris::models::JobRun;
+use wident_polaris::api::connector::{APP_HEADER, DEPLOYED_PATH, EVENTS_PATH, LEAVE_PATH};
+use wident_polaris::api::{self, Health, Outcome, Page};
+use wident_polaris::fleet::Fleet;
+use wident_polaris::models::{App, JobRun};
 use wident_polaris::probes::Probes;
 use wident_polaris::supervisor::Supervisor;
 
@@ -37,7 +38,7 @@ async fn keeps_the_attempts_a_connector_sends_and_folds_a_late_failure_in(app: A
     send(
         &app,
         "shop",
-        SHOP_TOKEN,
+        KEY,
         vec![
             event("a", "SendReceipt", "succeeded", Some(12), None),
             event("b", "ChargeCard", "failed", None, Some("declined")),
@@ -48,7 +49,7 @@ async fn keeps_the_attempts_a_connector_sends_and_folds_a_late_failure_in(app: A
     send(
         &app,
         "shop",
-        SHOP_TOKEN,
+        KEY,
         vec![event("b", "ChargeCard", "succeeded", Some(40), None)],
     )
     .await
@@ -68,12 +69,11 @@ async fn keeps_the_attempts_a_connector_sends_and_folds_a_late_failure_in(app: A
 }
 
 #[laravel::test(app = common::create)]
-async fn takes_events_only_signed_with_the_applications_own_token(app: Application) {
+async fn takes_events_only_signed_with_polaris_key_from_a_known_application(app: Application) {
     send(&app, "shop", "wrong-token-0123456789", vec![])
         .await
         .assert_status(401);
-    send(&app, "shop", BLOG_TOKEN, vec![]).await.assert_status(401);
-    send(&app, "nobody", SHOP_TOKEN, vec![]).await.assert_status(401);
+    send(&app, "nobody", KEY, vec![]).await.assert_status(404);
     send(&app, "shop", "", vec![]).await.assert_status(401);
 }
 
@@ -93,7 +93,7 @@ async fn shows_every_application_with_its_health(app: Application) {
     send(
         &app,
         "shop",
-        SHOP_TOKEN,
+        KEY,
         vec![event("a", "SendReceipt", "succeeded", Some(5), None)],
     )
     .await
@@ -147,7 +147,7 @@ async fn searches_jobs_across_the_applications(app: Application) {
     send(
         &app,
         "shop",
-        SHOP_TOKEN,
+        KEY,
         vec![
             event("a", "App\\Jobs\\SendReceipt", "succeeded", Some(5), None),
             event("b", "App\\Jobs\\ChargeCard", "failed", Some(9), Some("card declined")),
@@ -158,7 +158,7 @@ async fn searches_jobs_across_the_applications(app: Application) {
     send(
         &app,
         "blog",
-        BLOG_TOKEN,
+        KEY,
         vec![event("c", "App\\Jobs\\ChargeCard", "succeeded", Some(7), None)],
     )
     .await
@@ -327,30 +327,103 @@ async fn signs_in_with_a_password_from_user_create(app: Application) {
         .assert_status(401);
 }
 
+/// A folder in the allowed place with a program in it, as a deploy would leave it.
+fn deployed_app(name: &str) -> (String, String) {
+    let dir = common::allowed_dir().join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("app");
+    std::fs::write(&program, "").unwrap();
+
+    (dir.display().to_string(), program.display().to_string())
+}
+
+fn registration(name: &str, dir: &str, program: &str, config: &str) -> Value {
+    json!({ "app": name, "runtime": "rust", "dir": dir, "command": [program], "config": config })
+}
+
 #[laravel::test(app = common::create)]
-async fn a_deploy_restarts_the_applications_workers(app: Application) {
+async fn a_deploy_registers_the_application_and_restarts_its_workers(app: Application) -> laravel::Result<()> {
     let token = common::token(&app).await;
+    let (dir, program) = deployed_app("shop2");
+    let config = "[[workers]]\nqueues = ['mail']\nprocesses = 2\nmemory = 256\n";
 
     app.post(DEPLOYED_PATH)
-        .token(SHOP_TOKEN)
-        .header(APP_HEADER, "shop")
-        .await
-        .assert_ok();
-    app.post(DEPLOYED_PATH)
-        .token(SHOP_TOKEN)
-        .header(APP_HEADER, "blog")
+        .token("wrong-key")
+        .json(registration("shop2", &dir, &program, config))
         .await
         .assert_status(401);
+    let refused = app
+        .post(DEPLOYED_PATH)
+        .token(KEY)
+        .json(registration("shop2", "/etc", "/bin/sh", ""))
+        .await;
+    refused.assert_status(422);
+    assert!(
+        refused.json()["message"]
+            .as_str()
+            .unwrap()
+            .contains("POLARIS_ALLOWED_DIRS")
+    );
+    let broken = app
+        .post(DEPLOYED_PATH)
+        .token(KEY)
+        .json(registration("shop2", &dir, &program, "[[workers]]\nconcurrency = 0"))
+        .await;
+    broken.assert_status(422);
+    assert!(broken.json()["message"].as_str().unwrap().contains("concurrency"));
+
+    app.post(DEPLOYED_PATH)
+        .token(KEY)
+        .json(registration("shop2", &dir, &program, config))
+        .await
+        .assert_ok();
+
+    let fleet = app.resolve::<Fleet>().await;
+    let joined = fleet.get("shop2").expect("the deploy added the application");
+    assert_eq!(joined.pools[0].queues, ["mail"]);
+    assert_eq!(joined.pools[0].memory, Some(256));
+    let row = App::query()
+        .filter(App::name.eq("shop2"))
+        .first()
+        .await?
+        .expect("kept for the next start");
+    assert_eq!(row.config, config);
 
     let supervisor = app.resolve::<Supervisor>().await;
     let probes = app.resolve::<Probes>().await;
     supervisor.tick(&*probes);
-
-    assert!(supervisor.deployed_at("shop").is_some());
+    assert!(supervisor.deployed_at("shop2").is_some());
     assert!(supervisor.deployed_at("blog").is_none());
 
-    let workers: Vec<api::Worker> = read(app.get("/api/apps/shop/workers").token(&token).await.assert_ok().json());
-    assert_eq!(workers.len(), 1);
-    assert_eq!(workers[0].state, WorkerState::Backoff, "the binary is not there");
-    assert!(workers[0].last_exit.as_deref().unwrap().contains("could not start"));
+    let workers: Vec<api::Worker> = read(
+        app.get("/api/apps/shop2/workers")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert_eq!(workers.len(), 2);
+    assert!(
+        workers[0].last_exit.as_deref().unwrap().contains("could not start"),
+        "the program is empty"
+    );
+
+    // Polaris knows it again after a restart.
+    let reloaded = wident_polaris::registry::load().await;
+    assert!(reloaded.get("shop2").is_some());
+
+    // It leaves through its connector, and another through the dashboard.
+    app.post(LEAVE_PATH)
+        .token(KEY)
+        .header(APP_HEADER, "shop2")
+        .await
+        .assert_ok();
+    assert!(fleet.get("shop2").is_none());
+    assert!(App::query().filter(App::name.eq("shop2")).first().await?.is_none());
+
+    app.delete("/api/apps/blog").token(&token).await.assert_ok();
+    assert!(fleet.get("blog").is_none());
+    app.get("/api/apps/blog/workers").token(&token).await.assert_status(404);
+
+    Ok(())
 }

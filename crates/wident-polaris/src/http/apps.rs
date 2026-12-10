@@ -5,12 +5,13 @@ use wident_polaris_api::{self as api, Done};
 
 use crate::fleet::{AppConfig, Fleet};
 use crate::probes::Probes;
+use crate::registry;
 use crate::stats;
 use crate::supervisor::Supervisor;
 
 /// The application the path names, or a 404.
 pub fn find(fleet: &Fleet, name: &str) -> laravel::Result<Arc<AppConfig>> {
-    fleet.get(name).cloned().ok_or_else(|| laravel::abort(404))
+    fleet.get(name).ok_or_else(|| laravel::abort(404))
 }
 
 /// One application's last hour, its queues and its workers.
@@ -47,5 +48,19 @@ pub async fn restart(
 
     Ok(Json(Done {
         message: format!("The workers of {} finish their jobs and start again.", app.name),
+    }))
+}
+
+/// Takes the application off Polaris: its workers finish their jobs and stop. Its next deploy
+/// registers it again.
+pub async fn destroy(Params(app): Params<String>, fleet: Inject<Fleet>) -> laravel::Result<Json<Done>> {
+    let app = find(&fleet, &app)?;
+    registry::forget(&app.name, &fleet).await?;
+
+    Ok(Json(Done {
+        message: format!(
+            "{} is off Polaris: its workers stop once their jobs are done. Its next deploy brings it back.",
+            app.name
+        ),
     }))
 }

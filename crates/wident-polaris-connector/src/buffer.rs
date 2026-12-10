@@ -70,7 +70,7 @@ pub async fn flush() -> laravel::Result<()> {
         }
 
         let sent = client::post(format!("{}{EVENTS_PATH}", target.url))
-            .token(&target.token)
+            .token(&target.key)
             .header(APP_HEADER, &target.app)
             .timeout(10.seconds())
             .json(EventBatch { events: events.clone() })

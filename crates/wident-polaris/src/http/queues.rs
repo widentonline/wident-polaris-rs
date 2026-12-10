@@ -1,5 +1,5 @@
 use laravel::prelude::*;
-use wident_polaris_api as api;
+use wident_polaris_api::{self as api, Runtime};
 
 use super::apps::find;
 use crate::fleet::Fleet;
@@ -60,10 +60,11 @@ pub async fn history(
     ))
 }
 
-/// Runs `queue:pause` or `queue:continue` for a queue the application's last probe saw, then
-/// probes again so the answer shows the change.
+/// Runs `queue:pause`, or the command that undoes it, for a queue the application's last probe
+/// saw, then probes again so the answer shows the change. Laravel Rust undoes a pause with
+/// `queue:continue`, and Laravel on PHP with `queue:resume`.
 async fn toggle(
-    command: &str,
+    pause: bool,
     (app, connection, queue): (String, String, String),
     fleet: &Fleet,
     probes: &Probes,
@@ -78,12 +79,17 @@ async fn toggle(
     });
     laravel::abort_unless(known, 404)?;
 
+    let command = match (pause, app.runtime) {
+        (true, _) => "queue:pause",
+        (false, Runtime::Rust) => "queue:continue",
+        (false, Runtime::Php) => "queue:resume",
+    };
     runner
         .run(&app, vec![command.to_owned(), format!("{connection}:{queue}")])
         .await?;
     upkeep::probe(&app, runner, probes).await;
 
-    let done = if command == "queue:pause" {
+    let done = if pause {
         "paused: its workers take no job from it"
     } else {
         "continued: its workers take jobs from it again"
@@ -101,7 +107,7 @@ pub async fn pause(
     probes: Inject<Probes>,
     runner: Inject<dyn AppRunner>,
 ) -> laravel::Result<Json<api::Done>> {
-    toggle("queue:pause", path, &fleet, &probes, &*runner).await
+    toggle(true, path, &fleet, &probes, &*runner).await
 }
 
 /// Lets the workers take jobs from a paused queue again.
@@ -111,5 +117,5 @@ pub async fn resume(
     probes: Inject<Probes>,
     runner: Inject<dyn AppRunner>,
 ) -> laravel::Result<Json<api::Done>> {
-    toggle("queue:continue", path, &fleet, &probes, &*runner).await
+    toggle(false, path, &fleet, &probes, &*runner).await
 }

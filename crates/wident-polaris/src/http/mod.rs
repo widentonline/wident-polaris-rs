@@ -13,7 +13,7 @@ mod spa;
 
 use laravel::http::middleware::Throttle;
 use laravel::routing::Router;
-use wident_polaris_api::connector::{DEPLOYED_PATH, EVENTS_PATH};
+use wident_polaris_api::connector::{DEPLOYED_PATH, EVENTS_PATH, LEAVE_PATH};
 
 /// The routes of the `web` group: the dashboard, signing in, and the API it reads.
 pub fn web(route: &mut Router) {
@@ -41,6 +41,7 @@ pub fn web(route: &mut Router) {
             route.get("/apps/{app}/overview", apps::overview);
             route.get("/apps/{app}/workers", apps::workers);
             route.post("/apps/{app}/restart", apps::restart);
+            route.delete("/apps/{app}", apps::destroy);
 
             route.get("/apps/{app}/queues", queues::index);
             route.get("/apps/{app}/queues/{connection}/{queue}/history", queues::history);
@@ -60,12 +61,13 @@ pub fn web(route: &mut Router) {
 }
 
 /// The routes the connectors send to, outside the `web` group: no session, no CSRF token, signed
-/// with each application's own token.
+/// with Polaris's key.
 pub fn connectors(route: &mut Router) {
     route
         .middleware(Throttle::per_minute(1200).bucket("polaris-connectors"))
         .group(|route| {
             route.post(EVENTS_PATH, connector::events);
             route.post(DEPLOYED_PATH, connector::deployed);
+            route.post(LEAVE_PATH, connector::leave);
         });
 }

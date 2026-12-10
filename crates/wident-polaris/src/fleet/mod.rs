@@ -1,97 +1,95 @@
-//! The applications Polaris manages, as `polaris.toml` describes them.
+//! The applications Polaris manages.
+//!
+//! An application joins on its first deploy, when its connector sends a
+//! [`Registration`](wident_polaris_api::connector::Registration): where it runs, how to start its
+//! commands, and the `polaris.toml` from its repository. Polaris keeps the registration in its
+//! database, so it knows the application again after a restart, and every later deploy replaces
+//! it. The fleet changes while Polaris runs: the supervisor starts, restarts and stops workers to
+//! match it.
+//!
+//! An application's `polaris.toml`:
 //!
 //! ```toml
-//! [apps.shop]
-//! dir = "/srv/shop/current"           # where the application runs, with its .env
-//! binary = "target/release/app"       # relative to dir, or absolute
-//! token_env = "POLARIS_SHOP_TOKEN"    # or token = "...": what its connector signs with
 //! queues = ["redis:reports"]          # more queues to watch than the workers work
 //!
-//! [[apps.shop.workers]]
+//! [[workers]]
 //! connection = "redis"
 //! queues = ["high", "default"]
-//! concurrency = 8
+//! concurrency = 8                     # Rust only: jobs each process runs at once
 //! processes = 1
 //! max_processes = 4                   # scale out while jobs wait
+//! memory = 512                        # megabytes: past it, a worker restarts after its jobs
 //! ```
 
 mod app;
 mod pool;
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
-
-use serde::Deserialize;
+use std::sync::{Arc, PoisonError, RwLock};
 
 pub use app::{AppConfig, AppFile};
 pub use pool::{Pool, PoolFile};
 
 /// Every application Polaris manages, by name.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Fleet {
-    apps: BTreeMap<String, Arc<AppConfig>>,
+    apps: RwLock<BTreeMap<String, Arc<AppConfig>>>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FleetFile {
-    #[serde(default)]
-    apps: BTreeMap<String, AppFile>,
+/// A copy of the applications as they are now: a fleet of its own, which later changes to this one
+/// do not reach.
+impl Clone for Fleet {
+    fn clone(&self) -> Self {
+        Self {
+            apps: RwLock::new(self.apps.read().unwrap_or_else(PoisonError::into_inner).clone()),
+        }
+    }
 }
 
 impl Fleet {
-    /// Reads `polaris.toml`. Relative directories count from the file's own folder, and
-    /// `token_env` names a variable of Polaris's environment.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file cannot be read or says something Polaris cannot run.
-    pub fn load(path: &Path, env: impl Fn(&str) -> Option<String>) -> laravel::Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| laravel::Error::msg(format!("Could not read {}: {error}", path.display())))?;
-        let base = path.parent().unwrap_or_else(|| Path::new("."));
-
-        Self::parse(&text, base, env).map_err(|error| laravel::Error::msg(format!("{}: {error}", path.display())))
-    }
-
-    /// Reads the TOML of `polaris.toml`, with relative directories counted from `base`.
-    ///
-    /// # Errors
-    ///
-    /// Fails on TOML Polaris cannot run, naming the application and the setting.
-    pub fn parse(text: &str, base: &Path, env: impl Fn(&str) -> Option<String>) -> laravel::Result<Self> {
-        let file: FleetFile = toml::from_str(text).map_err(|error| laravel::Error::msg(error.to_string()))?;
-        let mut apps = BTreeMap::new();
-
-        for (name, app) in file.apps {
-            let app = app
-                .resolve(&name, base, &env)
-                .map_err(|error| laravel::Error::msg(format!("apps.{name}: {error}")))?;
-            apps.insert(name, Arc::new(app));
-        }
-
-        Ok(Self { apps })
-    }
-
-    /// Builds a fleet from applications already resolved, as tests do.
+    /// Builds a fleet from applications already resolved.
     pub fn from_apps(apps: impl IntoIterator<Item = AppConfig>) -> Self {
         Self {
-            apps: apps.into_iter().map(|app| (app.name.clone(), Arc::new(app))).collect(),
+            apps: RwLock::new(apps.into_iter().map(|app| (app.name.clone(), Arc::new(app))).collect()),
         }
     }
 
-    pub fn get(&self, name: &str) -> Option<&Arc<AppConfig>> {
-        self.apps.get(name)
+    pub fn get(&self, name: &str) -> Option<Arc<AppConfig>> {
+        self.apps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
     }
 
-    /// The applications, by name.
-    pub fn apps(&self) -> impl Iterator<Item = &Arc<AppConfig>> {
-        self.apps.values()
+    /// The applications, by name, as they are now.
+    pub fn apps(&self) -> Vec<Arc<AppConfig>> {
+        self.apps
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.apps.is_empty()
+        self.apps.read().unwrap_or_else(PoisonError::into_inner).is_empty()
+    }
+
+    /// Adds the application, or replaces the one of the same name.
+    pub fn insert(&self, app: AppConfig) -> Arc<AppConfig> {
+        let app = Arc::new(app);
+        self.apps
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(app.name.clone(), Arc::clone(&app));
+
+        app
+    }
+
+    /// Takes the application off the fleet.
+    pub fn remove(&self, name: &str) -> Option<Arc<AppConfig>> {
+        self.apps.write().unwrap_or_else(PoisonError::into_inner).remove(name)
     }
 }
 
@@ -102,78 +100,4 @@ pub fn valid_name(name: &str) -> bool {
         && name.chars().all(|character| {
             character.is_ascii_lowercase() || character.is_ascii_digit() || matches!(character, '-' | '_')
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn env(name: &str) -> Option<String> {
-        (name == "SHOP_TOKEN").then(|| "shop-secret-0123456789".to_owned())
-    }
-
-    #[test]
-    fn reads_applications_with_their_workers() {
-        let fleet = Fleet::parse(
-            r#"
-            [apps.shop]
-            dir = "shop"
-            binary = "target/release/app"
-            token_env = "SHOP_TOKEN"
-            queues = ["redis:reports"]
-            env = { RUST_LOG = "info" }
-
-            [[apps.shop.workers]]
-            connection = "redis"
-            queues = ["high", "default"]
-            concurrency = 8
-            max_processes = 3
-
-            [apps.blog]
-            dir = "/srv/blog"
-            binary = "/srv/blog/app"
-            token = "blog-secret-0123456789"
-            "#,
-            Path::new("/etc/polaris"),
-            env,
-        )
-        .unwrap();
-
-        let shop = fleet.get("shop").unwrap();
-        assert_eq!(shop.dir, Path::new("/etc/polaris/shop"));
-        assert_eq!(shop.binary, Path::new("/etc/polaris/shop/target/release/app"));
-        assert_eq!(shop.token, "shop-secret-0123456789");
-        assert_eq!(shop.env.get("RUST_LOG").map(String::as_str), Some("info"));
-        assert_eq!(shop.pools.len(), 1);
-        assert_eq!(shop.pools[0].queues, ["high", "default"]);
-        assert_eq!(
-            (
-                shop.pools[0].concurrency,
-                shop.pools[0].min_processes,
-                shop.pools[0].max_processes
-            ),
-            (8, 1, 3)
-        );
-        assert_eq!(shop.probed_queues(), ["redis:default", "redis:high", "redis:reports"]);
-
-        let blog = fleet.get("blog").unwrap();
-        assert_eq!(blog.pools.len(), 1, "an application without workers gets one");
-        assert_eq!(blog.pools[0].queues, Vec::<String>::new());
-        assert_eq!(blog.probed_queues(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn refuses_what_it_cannot_run() {
-        let parse = |text: &str| Fleet::parse(text, Path::new("/"), env).unwrap_err().to_string();
-
-        assert!(parse("[apps.Shop]\ndir='/a'\nbinary='b'\ntoken='0123456789abcdef'").contains("name"));
-        assert!(parse("[apps.shop]\ndir='/a'\nbinary='b'").contains("token"));
-        assert!(parse("[apps.shop]\ndir='/a'\nbinary='b'\ntoken='short'").contains("16"));
-        assert!(parse("[apps.shop]\ndir='/a'\nbinary='b'\ntoken_env='MISSING'").contains("MISSING"));
-        assert!(
-            parse("[apps.shop]\ndir='/a'\nbinary='b'\ntoken='0123456789abcdef'\n[[apps.shop.workers]]\nprocesses=3\nmax_processes=2")
-                .contains("max_processes")
-        );
-        assert!(parse("[apps.shop]\ndir='/a'\nbinary='b'\ntoken='0123456789abcdef'\ncolour='red'").contains("colour"));
-    }
 }

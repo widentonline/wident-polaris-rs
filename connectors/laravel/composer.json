@@ -1,0 +1,41 @@
+{
+    "name": "wident/polaris-connector",
+    "description": "Connects a Laravel application to a Wident Polaris server: registers it on deploy, reports its job runs, its queues and its failed jobs, and lets Polaris run its queue workers.",
+    "type": "library",
+    "license": "MIT",
+    "keywords": ["laravel", "queue", "workers", "horizon", "polaris"],
+    "require": {
+        "php": "^8.2",
+        "illuminate/console": "^11.0|^12.0|^13.0",
+        "illuminate/database": "^11.0|^12.0|^13.0",
+        "illuminate/http": "^11.0|^12.0|^13.0",
+        "illuminate/queue": "^11.0|^12.0|^13.0",
+        "illuminate/support": "^11.0|^12.0|^13.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^9.0|^10.0|^11.0",
+        "phpunit/phpunit": "^11.0|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Wident\\Polaris\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Wident\\Polaris\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Wident\\Polaris\\PolarisServiceProvider"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

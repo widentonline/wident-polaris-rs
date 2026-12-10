@@ -1,41 +1,31 @@
-# The applications one Polaris manages. Paths are relative to this file's folder.
-#
-# Each application runs its own binary with its own `.env`: Polaris gives its processes only
-# PATH, HOME, LANG and TZ of its own environment, plus POLARIS_URL, POLARIS_APP and
-# POLARIS_APP_TOKEN for the connector, plus the `env` below.
+# An application's polaris.toml, at its root next to its .env, kept in its repository.
+# `polaris:deployed` sends it to Polaris on each deploy; Polaris restarts the workers on it.
+# Without this file, the application gets one worker on its default queue.
 
-[apps.shop]
-dir = "/srv/shop/current"
-binary = "shop"
-# What the shop's connector signs with: at least 16 characters, or `token_env = "SHOP_TOKEN"`.
-token_env = "SHOP_POLARIS_TOKEN"
 # Queues to watch besides those the workers below work, as `connection:queue`.
 queues = ["redis:reports"]
 
-[apps.shop.env]
+# Variables the application's processes get from Polaris, besides its own .env.
+[env]
 RUST_LOG = "info"
 
-[[apps.shop.workers]]
-name = "mail"
-queues = ["mail"]
-concurrency = 8
+[[workers]]
+name = "mail"                # unique in the application: the first queue when unset
+queues = ["mail"]            # in priority order; the connection's own queue when empty
 
-[[apps.shop.workers]]
+[[workers]]
 name = "main"
-connection = "redis"
+connection = "redis"         # the application's default connection when unset
 queues = ["default", "images"]
-concurrency = 4
-# Polaris adds a process, up to max_processes, while the oldest job waits this long.
-processes = 1
-max_processes = 4
-scale_after_wait = 30
-# A worker restarts after this many jobs or seconds, and gets this long to finish on a stop.
-max_jobs = 1000
-max_time = 3600
-stop_timeout = 300
+concurrency = 4              # Rust only: jobs each process runs at once
+processes = 1                # always running
+max_processes = 4            # at most, while jobs wait
+scale_after_wait = 30        # seconds the oldest job waits before another process starts
+max_jobs = 1000              # a process is replaced after this many jobs
+max_time = 3600              # ... or after this many seconds
+memory = 512                 # ... or past this many megabytes, once its jobs are done
+stop_timeout = 300           # seconds a stopping process gets to finish its jobs
 
-# An application with no `workers` gets one worker on its default queue.
-[apps.blog]
-dir = "/srv/blog/current"
-binary = "blog"
-token_env = "BLOG_POLARIS_TOKEN"
+# PHP only, as `queue:work` takes them; a Laravel Rust job sets its own.
+# timeout = 60
+# tries = 3

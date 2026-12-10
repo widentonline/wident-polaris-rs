@@ -7,11 +7,12 @@ use async_trait::async_trait;
 use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 use serde_json::json;
+use wident_polaris::api::Runtime;
 use wident_polaris::fleet::{AppConfig, Fleet, Pool};
 use wident_polaris::runner::AppRunner;
 
-pub const SHOP_TOKEN: &str = "shop-token-0123456789";
-pub const BLOG_TOKEN: &str = "blog-token-0123456789";
+/// The key the connectors sign with.
+pub const KEY: &str = "polaris-test-key-0123456789abcdef0123";
 
 /// A command the fake runner was asked to run: the application, and the arguments.
 type Ran = (String, Vec<String>);
@@ -69,12 +70,12 @@ impl AppRunner for FakeRunner {
     }
 }
 
-pub fn app(name: &str, token: &str, binary: PathBuf, pools: Vec<Pool>) -> AppConfig {
+pub fn app(name: &str, binary: PathBuf, pools: Vec<Pool>) -> AppConfig {
     AppConfig {
         name: name.to_owned(),
+        runtime: Runtime::Rust,
         dir: std::env::temp_dir(),
-        binary,
-        token: token.to_owned(),
+        command: vec![binary.display().to_string()],
         queues: Vec::new(),
         env: Default::default(),
         pools,
@@ -91,6 +92,9 @@ pub fn pool(processes: u16) -> Pool {
         max_processes: processes,
         max_jobs: None,
         max_time: None,
+        memory: None,
+        timeout: None,
+        tries: None,
         scale_after_wait: 30,
         stop_timeout: 5,
     }
@@ -98,8 +102,8 @@ pub fn pool(processes: u16) -> Pool {
 
 pub fn fleet() -> Fleet {
     Fleet::from_apps([
-        app("shop", SHOP_TOKEN, PathBuf::from("/nonexistent/shop"), vec![pool(1)]),
-        app("blog", BLOG_TOKEN, PathBuf::from("/nonexistent/blog"), vec![pool(1)]),
+        app("shop", PathBuf::from("/nonexistent/shop"), vec![pool(1)]),
+        app("blog", PathBuf::from("/nonexistent/blog"), vec![pool(1)]),
     ])
 }
 
@@ -108,6 +112,8 @@ pub fn configure(fleet: Fleet) -> ApplicationBuilder {
     wident_polaris::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("POLARIS_KEY", KEY)
+        .with_env("POLARIS_ALLOWED_DIRS", allowed_dir().display().to_string())
         .with_services(move |services| {
             services.instance(fleet.clone());
             services.singleton_as(async |_| Ok(Arc::new(FakeRunner) as Arc<dyn AppRunner>));
@@ -141,4 +147,12 @@ pub async fn token(app: &Application) -> String {
         .expect("the token is printed")
         .trim()
         .to_owned()
+}
+
+/// The folder registered applications may run from in the tests.
+pub fn allowed_dir() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("polaris-apps");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    dir
 }

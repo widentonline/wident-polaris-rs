@@ -22,6 +22,8 @@ export type Navigation = {
     apps: string[];
     go: (screen: Screen, focus?: Focus, app?: string | null) => void;
     focus: Focus;
+    /** Loads the list of applications again, after one joined or left. */
+    reloadFleet: () => void;
 };
 
 export const NavigationContext = createContext<Navigation | null>(null);

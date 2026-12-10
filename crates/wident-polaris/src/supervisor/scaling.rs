@@ -86,6 +86,9 @@ mod tests {
             max_processes: max,
             max_jobs: None,
             max_time: None,
+            memory: None,
+            timeout: None,
+            tries: None,
             scale_after_wait: 30,
             stop_timeout: 300,
         }

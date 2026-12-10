@@ -4,10 +4,11 @@ use laravel::foundation::ServiceProvider;
 use laravel::time::ToSpan;
 
 use crate::buffer;
-use crate::console::{DeployedCommand, ProbeCommand, SyncCommand};
+use crate::console::{DeployedCommand, LeaveCommand, ProbeCommand, SyncCommand};
 
 /// Registers the settings, the listeners that collect each job attempt, the tick that sends them
-/// to Polaris, and the `polaris:probe`, `polaris:sync` and `polaris:deployed` commands.
+/// to Polaris, and the `polaris:probe`, `polaris:sync`, `polaris:deployed` and `polaris:leave`
+/// commands.
 pub struct ConnectorServiceProvider;
 
 async fn send_events() -> laravel::Result<()> {
@@ -28,7 +29,8 @@ impl ServiceProvider for ConnectorServiceProvider {
         app.commands()
             .add::<ProbeCommand>()
             .add::<SyncCommand>()
-            .add::<DeployedCommand>();
+            .add::<DeployedCommand>()
+            .add::<LeaveCommand>();
 
         app.discover(env!("CARGO_CRATE_NAME"));
     }

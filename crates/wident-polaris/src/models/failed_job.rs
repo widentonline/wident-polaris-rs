@@ -26,11 +26,11 @@ pub fn payload_value(payload: &str) -> Value {
 }
 
 /// The job's name as `queue:failed` gives it: the display name the payload carries, else its
-/// registered name.
+/// registered name. Laravel Rust writes `display_name`, and Laravel on PHP `displayName`.
 pub fn name_in(payload: &str) -> String {
     let payload = payload_value(payload);
 
-    ["display_name", "job"]
+    ["display_name", "displayName", "job"]
         .into_iter()
         .find_map(|key| payload.get(key).and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_owned())

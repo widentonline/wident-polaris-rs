@@ -26,6 +26,8 @@ pub struct Process {
     pub output: Output,
     /// When Polaris asked it to finish its jobs and exit.
     pub stop_requested: Option<Instant>,
+    /// The memory it held when Polaris last looked, in megabytes.
+    pub memory_mb: Option<u64>,
 }
 
 impl Process {
@@ -35,7 +37,7 @@ impl Process {
     ///
     /// Fails when the binary cannot be started.
     pub fn spawn(app: &AppConfig, pool: &Pool, output: Output) -> std::io::Result<Self> {
-        let mut child = runner::command(app, &pool.worker_arguments())
+        let mut child = runner::command(app, &pool.worker_arguments(app.runtime))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -54,6 +56,7 @@ impl Process {
             started_at: laravel::now().timestamp().as_second(),
             output,
             stop_requested: None,
+            memory_mb: None,
         })
     }
 
@@ -73,6 +76,12 @@ impl Process {
         if let Some(pid) = self.pid.and_then(|pid| i32::try_from(pid).ok()) {
             let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
         }
+    }
+
+    /// Reads the memory it holds now, and keeps the reading.
+    pub fn measure(&mut self) -> Option<u64> {
+        self.memory_mb = self.pid.and_then(resident_mb);
+        self.memory_mb
     }
 
     /// Ends it now, jobs and all: for a process that did not stop within its time.
@@ -101,4 +110,63 @@ pub fn lines(output: &Output) -> Vec<String> {
         .iter()
         .cloned()
         .collect()
+}
+
+/// The resident memory of a process, in megabytes.
+#[cfg(target_os = "linux")]
+fn resident_mb(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let kilobytes: u64 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .ok()?;
+
+    Some(kilobytes / 1024)
+}
+
+/// The resident memory of a process, in megabytes.
+#[cfg(target_os = "macos")]
+fn resident_mb(pid: u32) -> Option<u64> {
+    use nix::libc::{PROC_PIDTASKINFO, c_int, c_void, proc_pidinfo, proc_taskinfo};
+
+    let mut info = std::mem::MaybeUninit::<proc_taskinfo>::zeroed();
+    let size = c_int::try_from(std::mem::size_of::<proc_taskinfo>()).ok()?;
+    // SAFETY: `info` is a buffer of `size` bytes, which `proc_pidinfo` fills for PROC_PIDTASKINFO.
+    let written = unsafe {
+        proc_pidinfo(
+            c_int::try_from(pid).ok()?,
+            PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast::<c_void>(),
+            size,
+        )
+    };
+    if written != size {
+        return None;
+    }
+    // SAFETY: `proc_pidinfo` wrote the whole struct.
+    let info = unsafe { info.assume_init() };
+
+    Some(info.pti_resident_size / (1024 * 1024))
+}
+
+/// The resident memory of a process: unknown on this system.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn resident_mb(_pid: u32) -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn reads_the_memory_a_process_holds() {
+        let used = super::resident_mb(std::process::id()).expect("readable on this system");
+
+        assert!(used > 0 && used < 64 * 1024, "{used} MB");
+    }
 }

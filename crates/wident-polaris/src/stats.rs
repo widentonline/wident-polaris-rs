@@ -221,6 +221,8 @@ pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> l
 
         let mut summary = api::AppSummary {
             name: name.to_owned(),
+            runtime: config.runtime,
+            dir: config.dir.display().to_string(),
             health: Health::Healthy,
             problems: Vec::new(),
             processed_last_hour: totals

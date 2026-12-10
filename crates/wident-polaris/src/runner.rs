@@ -1,4 +1,4 @@
-//! Runs an application's own binary, as a shell in its folder would.
+//! Runs an application's own command, as a shell in its folder would: its binary, or `php artisan`.
 //!
 //! Polaris reads an application and changes its queues only through its commands:
 //! `polaris:probe` and `polaris:sync` from the connector, and the framework's `queue:retry`,
@@ -19,26 +19,29 @@ const PASSED_THROUGH: [&str; 4] = ["PATH", "HOME", "LANG", "TZ"];
 /// How long a command may run before Polaris gives up on it.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// A command for the application's binary, in its folder, with its environment and none of
-/// Polaris's, so Polaris's database and keys never reach it. Its connector learns where Polaris
-/// is and how to sign from `POLARIS_URL`, `POLARIS_APP` and `POLARIS_APP_TOKEN`, which the
+/// A command of the application, in its folder, with its environment and none of Polaris's, so
+/// Polaris's database and settings never reach it. Its connector learns where Polaris is, its
+/// name there and how to sign from `POLARIS_URL`, `POLARIS_APP` and `POLARIS_KEY`, which the
 /// application's `env` in `polaris.toml` may still override.
 pub fn command(app: &AppConfig, arguments: &[String]) -> Command {
-    let mut command = Command::new(&app.binary);
+    let mut command = Command::new(app.program());
 
-    command.args(arguments).current_dir(&app.dir).env_clear();
+    command
+        .args(app.command.iter().skip(1))
+        .args(arguments)
+        .current_dir(&app.dir)
+        .env_clear();
     for name in PASSED_THROUGH {
         if let Ok(value) = std::env::var(name) {
             command.env(name, value);
         }
     }
+    let config = laravel::config();
+    let config = config.section::<PolarisConfig>();
     command
-        .env(
-            "POLARIS_URL",
-            laravel::config().section::<PolarisConfig>().connect_url(),
-        )
+        .env("POLARIS_URL", config.connect_url())
         .env("POLARIS_APP", &app.name)
-        .env("POLARIS_APP_TOKEN", &app.token)
+        .env("POLARIS_KEY", config.key().unwrap_or_default())
         .envs(&app.env);
 
     command
@@ -61,7 +64,7 @@ impl AppRunner for ProcessRunner {
         let output = tokio::time::timeout(TIMEOUT, command(app, &arguments).kill_on_drop(true).output())
             .await
             .map_err(|_| laravel::Error::msg(format!("`{shown}` of {} ran past {}s", app.name, TIMEOUT.as_secs())))?
-            .map_err(|error| laravel::Error::msg(format!("Could not run {}: {error}", app.binary.display())))?;
+            .map_err(|error| laravel::Error::msg(format!("Could not run {}: {error}", app.program().display())))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         if output.status.success() {

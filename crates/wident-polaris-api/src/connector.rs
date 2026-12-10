@@ -1,20 +1,32 @@
 //! What crosses between an application's connector and Polaris.
 //!
-//! The connector sends [`EventBatch`]es and deploy notices over HTTP. Polaris runs the
-//! application's binary with [`PROBE_COMMAND`] and [`SYNC_COMMAND`], which print a [`Probe`] and a
-//! [`SyncReport`] as JSON.
+//! The connector sends [`EventBatch`]es over HTTP, and a [`Registration`] on each deploy, which
+//! adds the application to Polaris or updates it and restarts its workers. Polaris runs the
+//! application's command with [`PROBE_COMMAND`] and [`SYNC_COMMAND`], which print a [`Probe`] and
+//! a [`SyncReport`] as JSON.
+//!
+//! The PHP connector for Laravel speaks the same JSON.
 
 use serde::{Deserialize, Serialize};
 
 use crate::dashboard::{Outcome, QueueSizes};
+use crate::fleet::Runtime;
 
 /// Where the connector sends its events, under Polaris's address.
 pub const EVENTS_PATH: &str = "/connector/events";
 
-/// Where the connector says that the application was deployed, under Polaris's address.
+/// Where the connector registers the application on each deploy, under Polaris's address: the
+/// body is a [`Registration`].
 pub const DEPLOYED_PATH: &str = "/connector/deployed";
 
-/// The header that names the application sending, next to its bearer token.
+/// Where the connector takes the application off Polaris, which stops its workers.
+pub const LEAVE_PATH: &str = "/connector/leave";
+
+/// The file in the application's folder that describes its workers, kept in its repository the way
+/// a PHP application keeps `config/horizon.php`.
+pub const CONFIG_FILE: &str = "polaris.toml";
+
+/// The header that names the application sending, next to Polaris's key as its bearer token.
 pub const APP_HEADER: &str = "X-Polaris-App";
 
 /// Prints a [`Probe`]. Takes the queues to look at as `connection:queue` arguments.
@@ -115,4 +127,22 @@ pub struct SyncedBatch {
 pub struct SyncReport {
     pub failed_jobs: Vec<SyncedFailedJob>,
     pub batches: Vec<SyncedBatch>,
+}
+
+/// What a deploy tells Polaris about the application: where it runs, how to start its commands,
+/// and its `polaris.toml`. Polaris adds the application the first time, and restarts its workers
+/// on the new code and settings every time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registration {
+    /// The application's name in Polaris: lowercase letters, digits, `-` and `_`.
+    pub app: String,
+    pub runtime: Runtime,
+    /// The folder its commands run in, where its `.env` is.
+    pub dir: String,
+    /// The program and its first arguments, which Polaris follows with a command and its
+    /// arguments: the application's binary for Rust, `php` and `artisan` for PHP.
+    pub command: Vec<String>,
+    /// The text of its `polaris.toml`, empty when it has none.
+    #[serde(default)]
+    pub config: String,
 }

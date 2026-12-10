@@ -2,11 +2,14 @@
 
 mod common;
 
-use common::{APP, ChargeCard, SendReceipt, TOKEN, URL, work};
+use common::{APP, ChargeCard, KEY, SendReceipt, URL, work};
 use laravel::http::client;
 use laravel::testing::prelude::*;
 use wident_polaris_api::Outcome;
-use wident_polaris_api::connector::{APP_HEADER, DEPLOYED_PATH, EVENTS_PATH, EventBatch, Probe, RunEvent, SyncReport};
+use wident_polaris_api::Runtime;
+use wident_polaris_api::connector::{
+    APP_HEADER, DEPLOYED_PATH, EVENTS_PATH, EventBatch, LEAVE_PATH, Probe, Registration, RunEvent, SyncReport,
+};
 use wident_polaris_connector::pending_events;
 
 fn sent_events(http: &client::HttpFake) -> Vec<RunEvent> {
@@ -39,7 +42,7 @@ async fn sends_every_attempt_to_polaris(app: Application) -> laravel::Result<()>
 
     http.assert_sent(|request| {
         request.url() == format!("{URL}{EVENTS_PATH}")
-            && request.has_header("Authorization", &format!("Bearer {TOKEN}"))
+            && request.has_header("Authorization", &format!("Bearer {KEY}"))
             && request.has_header(APP_HEADER, APP)
     });
 
@@ -158,17 +161,47 @@ async fn syncs_the_failed_jobs(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test(app = common::create)]
-async fn tells_polaris_about_a_deploy(app: Application) {
+async fn registers_the_application_on_deploy(app: Application) {
     let http = client::fake();
 
     app.command("polaris:deployed").await.assert_successful();
 
-    http.assert_sent(|request| request.url() == format!("{URL}{DEPLOYED_PATH}") && request.has_header(APP_HEADER, APP));
+    http.assert_sent(|request| {
+        let Ok(registration) = request.json::<Registration>() else {
+            return false;
+        };
+        request.url() == format!("{URL}{DEPLOYED_PATH}")
+            && request.has_header("Authorization", &format!("Bearer {KEY}"))
+            && registration.app == APP
+            && registration.runtime == Runtime::Rust
+            && registration.dir == std::env::current_dir().unwrap().display().to_string()
+            && registration.command == [std::env::current_exe().unwrap().display().to_string()]
+    });
 }
 
 #[laravel::test(app = common::create)]
 async fn a_deploy_polaris_refuses_fails_the_deploy_script(app: Application) {
-    let _http = client::fake().with(DEPLOYED_PATH, client::response().status(401));
+    let _http = client::fake().with(
+        DEPLOYED_PATH,
+        client::response()
+            .status(422)
+            .json(serde_json::json!({ "message": "polaris.toml: workers[0]: `concurrency` must be at least 1" })),
+    );
 
-    app.command("polaris:deployed").await.assert_exit_code(1);
+    let output = app.command("polaris:deployed").await;
+    output.assert_exit_code(1);
+    assert!(
+        output.error_output().contains("concurrency"),
+        "the deploy shows why: {}",
+        output.error_output()
+    );
+}
+
+#[laravel::test(app = common::create)]
+async fn leaves_polaris_when_asked(app: Application) {
+    let http = client::fake();
+
+    app.command("polaris:leave").await.assert_successful();
+
+    http.assert_sent(|request| request.url() == format!("{URL}{LEAVE_PATH}") && request.has_header(APP_HEADER, APP));
 }

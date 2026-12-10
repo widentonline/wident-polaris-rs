@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 
 dashboard_types! {
+    /// What an application is written in, which decides how Polaris starts its workers.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum Runtime {
+        /// Laravel Rust: its own binary, with `queue:work --concurrency`.
+        Rust,
+        /// Laravel on PHP: `php artisan queue:work`, one job per process.
+        Php,
+    }
+
     /// What Polaris is doing with one worker process.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -30,6 +40,9 @@ dashboard_types! {
         pub concurrency: u16,
         pub state: WorkerState,
         pub pid: Option<u32>,
+        /// The memory the process holds, in megabytes, when Polaris could read it.
+        #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+        pub memory_mb: Option<u64>,
         /// When the current process started.
         #[cfg_attr(feature = "ts", ts(type = "number | null"))]
         pub started_at: Option<i64>,
@@ -57,6 +70,9 @@ dashboard_types! {
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     pub struct AppSummary {
         pub name: String,
+        pub runtime: Runtime,
+        /// The folder its workers run in, as its last deploy registered it.
+        pub dir: String,
         pub health: Health,
         /// Why the health is not `healthy`, in words.
         pub problems: Vec<String>,

@@ -10,7 +10,7 @@ laravel::db::migrations!(fn queue_tables = "tests/migrations");
 
 pub const URL: &str = "http://polaris.test";
 pub const APP: &str = "shop";
-pub const TOKEN: &str = "shop-token-0123456789";
+pub const KEY: &str = "polaris-test-key-0123456789abcdef0123";
 
 /// The connector's buffer is one per process, so the tests that fill it take turns.
 static BUFFER_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -38,7 +38,7 @@ pub fn configure() -> ApplicationBuilder {
             ("QUEUE_CONNECTION", "database"),
             ("POLARIS_URL", URL),
             ("POLARIS_APP", APP),
-            ("POLARIS_APP_TOKEN", TOKEN),
+            ("POLARIS_KEY", KEY),
         ])
         .with_providers(|providers| {
             providers.add(ConnectorServiceProvider);

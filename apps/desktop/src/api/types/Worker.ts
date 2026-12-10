@@ -22,6 +22,10 @@ queues: Array<string>,
  */
 concurrency: number, state: WorkerState, pid: number | null, 
 /**
+ * The memory the process holds, in megabytes, when Polaris could read it.
+ */
+memory_mb: number | null, 
+/**
  * When the current process started.
  */
 started_at: number | null, 

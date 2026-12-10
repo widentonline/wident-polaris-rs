@@ -10,7 +10,7 @@ import { usePoll } from '../lib/usePoll';
 import { QueueTable } from './Queues';
 
 export function Dashboard({ app }: { app: string }) {
-    const { api, go } = useNavigation();
+    const { api, go, reloadFleet } = useNavigation();
     const { data, error, loading, reload } = usePoll(() => api.overview(app), [api, app]);
     const [notice, setNotice] = useState<string>();
     const [busy, setBusy] = useState(false);
@@ -30,6 +30,19 @@ export function Dashboard({ app }: { app: string }) {
             .finally(() => {
                 setBusy(false);
                 reload();
+            });
+    };
+
+    const remove = () => {
+        setBusy(true);
+        api.remove(app)
+            .then(() => {
+                reloadFleet();
+                go('fleet', {}, null);
+            })
+            .catch((failure) => {
+                setNotice(message(failure));
+                setBusy(false);
             });
     };
 
@@ -66,7 +79,7 @@ export function Dashboard({ app }: { app: string }) {
                             <ThroughputChart minutes={data.throughput} now={data.now} />
                         </div>
                     </Card>
-                    <Workers workers={data.workers} now={data.now} onRestart={restart} busy={busy} />
+                    <Workers workers={data.workers} now={data.now} onRestart={restart} onRemove={remove} busy={busy} />
                     <Card
                         title={paused > 0 ? `Queues · ${paused} paused` : 'Queues'}
                         actions={

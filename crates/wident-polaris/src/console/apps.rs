@@ -3,7 +3,7 @@ use laravel::container::Inject;
 
 use crate::fleet::Fleet;
 
-/// List the applications in polaris.toml, and what is wrong with each.
+/// List the applications registered with Polaris, and what is wrong with each.
 #[derive(clap::Parser)]
 #[command(name = "polaris:apps")]
 pub struct AppsCommand;
@@ -12,7 +12,7 @@ pub struct AppsCommand;
 impl AppsCommand {
     async fn handle(self, console: &mut Console, fleet: Inject<Fleet>) -> laravel::Result<u8> {
         if fleet.is_empty() {
-            console.warn("polaris.toml lists no applications.");
+            console.warn("No application has registered yet: deploy one with `polaris:deployed`.");
             return Ok(0);
         }
 
@@ -20,9 +20,10 @@ impl AppsCommand {
         for app in fleet.apps() {
             let processes: u16 = app.pools.iter().map(|pool| pool.min_processes).sum();
             console.line(format!(
-                "{}  {}  {} pool(s), {processes} process(es)",
+                "{}  {:?}  {}  {} pool(s), {processes} process(es)",
                 app.name,
-                app.binary.display(),
+                app.runtime,
+                app.dir.display(),
                 app.pools.len()
             ));
 
@@ -30,9 +31,9 @@ impl AppsCommand {
                 problems += 1;
                 console.error(format!("  {} is not a folder", app.dir.display()));
             }
-            if !app.binary.is_file() {
+            if !app.program().is_file() {
                 problems += 1;
-                console.error(format!("  {} is not a file", app.binary.display()));
+                console.error(format!("  {} is not a file", app.program().display()));
             }
         }
 

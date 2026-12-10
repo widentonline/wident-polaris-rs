@@ -1,6 +1,6 @@
 import type { Fleet } from '../api/types/Fleet';
 import { ThroughputChart } from '../components/charts';
-import { Card, Empty, ErrorNote, HealthBadge, Refresh, Spinner, Td, Th, Title } from '../components/ui';
+import { Card, Empty, ErrorNote, HealthBadge, Refresh, RuntimeBadge, Spinner, Td, Th, Title } from '../components/ui';
 import { ago, count, duration } from '../lib/format';
 import { useNavigation, type Screen } from '../lib/navigation';
 import type { Loaded } from '../lib/usePoll';
@@ -23,7 +23,7 @@ export function FleetScreen({ fleet, pick }: { fleet: Loaded<Fleet>; pick?: Scre
                 !error && <Spinner />
             ) : data.apps.length === 0 ? (
                 <Card>
-                    <Empty>Polaris manages no application yet: list them in polaris.toml and restart it.</Empty>
+                    <Empty>No application has registered yet: run polaris:deployed at the end of an application's deploy script.</Empty>
                 </Card>
             ) : (
                 <>
@@ -55,7 +55,13 @@ export function FleetScreen({ fleet, pick }: { fleet: Loaded<Fleet>; pick?: Scre
                                             className="cursor-pointer border-b border-hairline align-top last:border-0 hover:bg-sunk"
                                         >
                                             <Td>
-                                                <div className="font-medium">{app.name}</div>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="font-medium">{app.name}</span>
+                                                    <RuntimeBadge runtime={app.runtime} />
+                                                </div>
+                                                <div className="max-w-80 truncate text-ink-2" title={app.dir}>
+                                                    {app.dir}
+                                                </div>
                                                 {app.problems.map((problem) => (
                                                     <div key={problem} className="text-ink-2">
                                                         {problem}

@@ -10,7 +10,7 @@ use laravel::testing::prelude::*;
 use nix::sys::signal::kill;
 use nix::unistd::Pid;
 use wident_polaris::api::{Worker, WorkerState};
-use wident_polaris::fleet::Fleet;
+use wident_polaris::fleet::{Fleet, Pool};
 use wident_polaris::probes::Probes;
 use wident_polaris::supervisor::Supervisor;
 
@@ -34,18 +34,8 @@ fn script(name: &str, contents: &str) -> PathBuf {
 
 fn with_scripts() -> Application {
     common::configure(Fleet::from_apps([
-        common::app(
-            "svc",
-            common::SHOP_TOKEN,
-            script("worker", WORKER),
-            vec![common::pool(2)],
-        ),
-        common::app(
-            "broken",
-            common::BLOG_TOKEN,
-            script("crashing", CRASHING),
-            vec![common::pool(1)],
-        ),
+        common::app("svc", script("worker", WORKER), vec![common::pool(2)]),
+        common::app("broken", script("crashing", CRASHING), vec![common::pool(1)]),
     ]))
     .create()
 }
@@ -120,6 +110,53 @@ async fn waits_longer_each_time_a_worker_keeps_exiting(app: Application) {
     assert_eq!(workers[0].crashes, 1);
     assert_eq!(workers[0].last_exit.as_deref(), Some("exit status: 3"));
     assert_eq!(workers[0].output, ["cannot connect"]);
+
+    supervisor.shutdown(Duration::from_secs(5)).await;
+}
+
+#[laravel::test(app = with_scripts)]
+async fn follows_the_fleet_as_applications_join_change_and_leave(app: Application) {
+    let fleet = app.resolve::<Fleet>().await;
+    let supervisor = app.resolve::<Supervisor>().await;
+    let probes = app.resolve::<Probes>().await;
+
+    // A new application joins: its workers start at the next tick.
+    fleet.insert(common::app("joined", script("joined", WORKER), vec![common::pool(1)]));
+    let first = tick_until(&supervisor, &probes, "joined", |workers| {
+        in_state(workers, WorkerState::Running) == 1 && !workers[0].output.is_empty()
+    })
+    .await;
+    let old = first[0].pid.unwrap();
+
+    // New settings: the old worker finishes, and the new pools start.
+    let mail = Pool {
+        name: "mail".to_owned(),
+        queues: vec!["mail".to_owned()],
+        ..common::pool(2)
+    };
+    fleet.insert(common::app("joined", script("joined", WORKER), vec![mail]));
+    let changed = tick_until(&supervisor, &probes, "joined", |workers| {
+        in_state(workers, WorkerState::Running) == 2 && in_state(workers, WorkerState::Stopping) == 0
+    })
+    .await;
+    assert!(!alive(old), "the worker of the old settings exited");
+    assert!(changed.iter().all(|worker| worker.queues == ["mail"]));
+    assert!(supervisor.deployed_at("joined").is_some());
+
+    // It leaves: its workers finish and exit, and the others go on.
+    let running: Vec<u32> = changed.iter().filter_map(|worker| worker.pid).collect();
+    fleet.remove("joined");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running.iter().any(|pid| alive(*pid)) {
+        assert!(
+            Instant::now() < deadline,
+            "the workers of a removed application kept running"
+        );
+        supervisor.tick(&*probes);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(supervisor.workers("joined").is_empty());
+    assert_eq!(in_state(&supervisor.workers("svc"), WorkerState::Running), 2);
 
     supervisor.shutdown(Duration::from_secs(5)).await;
 }

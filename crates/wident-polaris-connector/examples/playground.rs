@@ -1,17 +1,16 @@
 //! A small application with the connector installed, to try Polaris without one of your own.
 //!
 //! It keeps everything in `playground.sqlite` in the folder it runs in, so two copies in two
-//! folders are two applications. Polaris starts its workers; `polaris.example.toml` at the
-//! repository's root shows how to list it. Its own commands:
+//! folders are two applications. `polaris:deployed` registers it with Polaris, which then starts
+//! its workers as the folder's `polaris.toml` says. Its own commands:
 //!
 //! ```sh
 //! playground migrate
 //! playground playground:dispatch 200
-//! playground polaris:deployed
+//! POLARIS_URL=http://127.0.0.1:8090 POLARIS_KEY=... POLARIS_APP=shop playground polaris:deployed
 //! ```
 //!
-//! `POLARIS_URL`, `POLARIS_APP` and `POLARIS_APP_TOKEN` come from Polaris's `polaris.toml`, which
-//! passes them to the workers, or from the environment.
+//! Polaris passes `POLARIS_URL`, `POLARIS_APP` and `POLARIS_KEY` to the workers it starts.
 
 use std::process::ExitCode;
 use std::time::Duration;

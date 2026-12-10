@@ -2,12 +2,23 @@ use std::path::PathBuf;
 
 use laravel::config::Section;
 
-/// Where Polaris finds its applications, and how long it keeps what they report.
+/// The shortest key Polaris trusts.
+pub const MIN_KEY: usize = 32;
+
+/// What the applications sign with, where they may run, and how long Polaris keeps what they
+/// report.
 #[derive(Debug, Clone, Section)]
 pub struct PolarisConfig {
-    /// The file that lists the applications, relative to where Polaris runs.
-    #[env("POLARIS_APPS", default = "polaris.toml")]
-    pub apps: String,
+    /// The key every application's connector signs with: it registers an application on deploy,
+    /// so whoever holds it can have Polaris run a program in the allowed folders. At least 32
+    /// characters; without it, Polaris takes no registration and no event.
+    #[env("POLARIS_KEY")]
+    pub key: Option<String>,
+
+    /// The folders an application may run from, separated by commas: an application registered
+    /// elsewhere is refused. Polaris's own home folder when unset.
+    #[env("POLARIS_ALLOWED_DIRS")]
+    pub allowed_dirs: Option<String>,
 
     /// Hours a job run and a queue snapshot are kept.
     #[env("POLARIS_KEEP_HOURS", default = 168)]
@@ -37,14 +48,21 @@ impl PolarisConfig {
         }
     }
 
-    /// The applications file, from the folder Polaris runs in.
-    pub fn apps_path(&self) -> PathBuf {
-        let path = PathBuf::from(&self.apps);
+    /// The key, once it is long enough to trust.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref().map(str::trim).filter(|key| key.len() >= MIN_KEY)
+    }
 
-        if path.is_absolute() {
-            path
-        } else {
-            std::env::current_dir().unwrap_or_default().join(path)
+    /// The folders an application may run from: those set, or Polaris's home folder.
+    pub fn allowed_dirs(&self) -> Vec<PathBuf> {
+        match self.allowed_dirs.as_deref().map(str::trim) {
+            Some(dirs) if !dirs.is_empty() => dirs
+                .split(',')
+                .map(str::trim)
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from)
+                .collect(),
+            _ => std::env::var_os("HOME").map(PathBuf::from).into_iter().collect(),
         }
     }
 }

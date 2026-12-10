@@ -1,9 +1,10 @@
-//! One Polaris for every Laravel Rust application on a server.
+//! One Polaris for every Laravel application on a server, Rust or PHP.
 //!
 //! Polaris runs each application's queue workers, restarts them when the application is deployed,
 //! sizes them to their queues, keeps what the applications' connectors report, and serves a
-//! dashboard with search across every application. The applications install only the
-//! `wident-polaris-connector` crate.
+//! dashboard with search across every application. The applications install only a connector:
+//! the `wident-polaris-connector` crate, or the `wident/polaris-connector` Composer package. Each
+//! registers itself on deploy, so nothing on the server is edited by hand.
 
 mod config;
 mod console;
@@ -13,6 +14,7 @@ pub mod models;
 pub mod probes;
 mod provider;
 mod recorder;
+pub mod registry;
 pub mod runner;
 pub mod stats;
 mod stopping;

@@ -37,7 +37,8 @@ pub async fn probe(app: &AppConfig, runner: &dyn AppRunner, probes: &Probes) {
 
 /// Probes every application at once.
 pub async fn probe_all(fleet: Inject<Fleet>, runner: Inject<dyn AppRunner>, probes: Inject<Probes>) {
-    join_all(fleet.apps().map(|app| probe(app, &*runner, &probes))).await;
+    let apps = fleet.apps();
+    join_all(apps.iter().map(|app| probe(app, &*runner, &probes))).await;
 }
 
 /// Copies one application's failed jobs and recent batches.
@@ -101,7 +102,8 @@ pub async fn sync(app: &AppConfig, runner: &dyn AppRunner) -> laravel::Result<()
 /// Copies every application's failed jobs and batches. An application that fails is logged, and
 /// the others go on.
 pub async fn sync_all(fleet: Inject<Fleet>, runner: Inject<dyn AppRunner>) {
-    let results = join_all(fleet.apps().map(|app| {
+    let apps = fleet.apps();
+    let results = join_all(apps.iter().map(|app| {
         let runner = &*runner;
         async move { (app, sync(app, runner).await) }
     }))

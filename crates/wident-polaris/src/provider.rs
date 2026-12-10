@@ -9,6 +9,7 @@ use crate::config::PolarisConfig;
 use crate::console::{AppsCommand, TokenCreateCommand, UserCreateCommand};
 use crate::fleet::Fleet;
 use crate::probes::Probes;
+use crate::registry;
 use crate::runner::{AppRunner, ProcessRunner};
 use crate::stopping;
 use crate::supervisor::Supervisor;
@@ -29,15 +30,7 @@ impl ServiceProvider for PolarisServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(async |_| {
-            let path = laravel::config().section::<PolarisConfig>().apps_path();
-            if !path.exists() {
-                tracing::warn!(target: "wident_polaris", path = %path.display(), "No applications file: Polaris manages nothing");
-                return Ok(Fleet::default());
-            }
-
-            Fleet::load(&path, |name| std::env::var(name).ok())
-        });
+        app.singleton(async |_| Ok(registry::load().await));
         app.singleton(async |_| Ok(Probes::default()));
         app.singleton(async |container| {
             let fleet: Arc<Fleet> = container.resolve().await?;

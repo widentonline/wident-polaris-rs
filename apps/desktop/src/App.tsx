@@ -184,13 +184,14 @@ function Shell({ server, header, footer }: { server: string | null; header?: Rea
             app: picked,
             apps,
             focus,
+            reloadFleet: fleet.reload,
             go: (next, nextFocus = {}, nextApp) => {
                 if (nextApp !== undefined) setApp(nextApp);
                 setFocus(nextFocus);
                 setScreen(next);
             },
         }),
-        [client, picked, apps, focus],
+        [client, picked, apps, focus, fleet.reload],
     );
 
     const needsApp = ONE_APP.includes(screen) && !picked;
