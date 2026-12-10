@@ -1,7 +1,9 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, RotateCw, Search, X, XCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import type { Health } from '../api/types/Health';
 import type { Outcome } from '../api/types/Outcome';
+import type { WorkerState } from '../api/types/WorkerState';
 
 export function Card({ title, actions, children, className = '' }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
     return (
@@ -250,4 +252,42 @@ export function Th({ children, right, className = '' }: { children?: ReactNode; 
 
 export function Td({ children, right, muted, className = '' }: { children?: ReactNode; right?: boolean; muted?: boolean; className?: string }) {
     return <td className={`px-4 py-2 ${right ? 'tabular text-right' : ''} ${muted ? 'text-ink-2' : ''} ${className}`}>{children}</td>;
+}
+
+/** An application's health, as icon and word. */
+export function HealthBadge({ health }: { health: Health }) {
+    const looks = {
+        healthy: { icon: <CheckCircle2 size={13} className="text-good" />, label: 'Healthy', ring: 'border-good/40 bg-good/10' },
+        degraded: { icon: <AlertTriangle size={13} className="text-warning" />, label: 'Needs a look', ring: 'border-warning/50 bg-warning/10' },
+        down: { icon: <XCircle size={13} className="text-critical" />, label: 'Down', ring: 'border-critical/50 bg-critical/10' },
+    }[health];
+
+    return (
+        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-px text-[11px] font-medium whitespace-nowrap ${looks.ring}`}>
+            {looks.icon}
+            {looks.label}
+        </span>
+    );
+}
+
+/** What Horizon is doing with a worker, as icon and word. */
+export function WorkerBadge({ state }: { state: WorkerState }) {
+    const looks = {
+        running: { icon: <CheckCircle2 size={13} className="text-good" />, label: 'Running' },
+        stopping: { icon: <Loader2 size={13} className="animate-spin text-ink-2" />, label: 'Finishing its jobs' },
+        backoff: { icon: <AlertTriangle size={13} className="text-warning" />, label: 'Restarting' },
+        stopped: { icon: <CircleDashed size={13} className="text-ink-2" />, label: 'Stopped' },
+    }[state];
+
+    return (
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            {looks.icon}
+            {looks.label}
+        </span>
+    );
+}
+
+/** On screens that span applications: which one, or all of them. */
+export function AppFilter({ value, onChange, apps }: { value: string; onChange: (value: string) => void; apps: string[] }) {
+    return <Select label="Application" value={value} onChange={onChange} options={[['', 'All applications'], ...apps.map((name): [string, string] => [name, name])]} />;
 }

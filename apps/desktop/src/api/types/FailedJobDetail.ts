@@ -3,7 +3,7 @@
 /**
  * A job that failed for good, with everything the worker kept.
  */
-export type FailedJobDetail = { id: number, job_id: string, name: string, connection: string, queue: string, error: string, 
+export type FailedJobDetail = { id: number, app: string, job_id: string, name: string, connection: string, queue: string, error: string, 
 /**
  * The job's payload as the queue stored it.
  */

@@ -3,4 +3,4 @@
 /**
  * A batch of jobs.
  */
-export type Batch = { id: string, name: string | null, total_jobs: number, pending_jobs: number, failed_jobs: number, created_at: number, cancelled_at: number | null, finished_at: number | null, };
+export type Batch = { app: string, id: string, name: string | null, total_jobs: number, pending_jobs: number, failed_jobs: number, created_at: number, cancelled_at: number | null, finished_at: number | null, };

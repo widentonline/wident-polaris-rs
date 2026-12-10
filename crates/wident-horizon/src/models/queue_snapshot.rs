@@ -2,10 +2,11 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 use wident_horizon_api as api;
 
-/// A queue's sizes at one moment, taken by `horizon:snapshot`.
+/// A queue's sizes at one moment, from the probe Horizon runs each minute.
 #[model(table = "horizon_queue_snapshots")]
 pub struct QueueSnapshot {
     pub id: u64,
+    pub app: String,
     pub connection: String,
     pub queue: String,
     pub pending: u64,

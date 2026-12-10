@@ -5,7 +5,7 @@ use serde::{Serialize, Serializer};
 pub enum AppError {
     #[error("No saved server has this ID.")]
     UnknownServer,
-    #[error("The address must be an http or https URL, such as https://example.com/horizon/api.")]
+    #[error("The address must be an http or https URL, such as http://10.0.0.5:8090.")]
     BadAddress,
     #[error("The API path is not one the app asks for.")]
     BadPath,

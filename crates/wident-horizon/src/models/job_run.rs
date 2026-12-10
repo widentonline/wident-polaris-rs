@@ -2,10 +2,11 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 use wident_horizon_api as api;
 
-/// One attempt of a queued job, as the worker reported it when the attempt ended.
+/// One attempt of a queued job, as an application's connector reported it.
 #[model(table = "horizon_job_runs")]
 pub struct JobRun {
     pub id: u64,
+    pub app: String,
     pub job_id: String,
     pub name: String,
     pub connection: String,
@@ -18,13 +19,14 @@ pub struct JobRun {
 }
 
 impl JobRun {
-    /// The longest error kept on a run. The failed jobs table keeps the whole of it.
+    /// The longest error kept on a run. The application's failed jobs keep the whole of it.
     pub const MAX_ERROR: usize = 4000;
 
     /// The run as the API sends it.
     pub fn to_api(&self) -> api::JobRun {
         api::JobRun {
             id: self.id,
+            app: self.app.clone(),
             job_id: self.job_id.clone(),
             name: self.name.clone(),
             connection: self.connection.clone(),

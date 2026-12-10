@@ -1,19 +1,35 @@
-//! What the job runs add up to over a window.
+//! What the job runs add up to, for one application or all of them.
 
 use std::collections::HashMap;
 
-use laravel::db;
+use laravel::db::{self, Condition};
 use laravel::model::Model;
 use laravel::time::{Dates, Timestamp, ToSpan};
-use wident_horizon_api::{self as api, Outcome};
+use wident_horizon_api::{self as api, Health, Outcome, WorkerState};
 
-use crate::models::{FailedJob, JobRun};
-use crate::queues::{self, Watched};
+use crate::fleet::{AppConfig, Fleet};
+use crate::models::{FailedJob, JobRun, QueueSnapshot};
+use crate::probes::{ProbeState, Probes};
+use crate::supervisor::Supervisor;
 
 /// The outcomes that are errors, as the `outcome` column stores them.
-fn errors() -> [&'static str; 2] {
+pub fn errors() -> [&'static str; 2] {
     [Outcome::Retrying.as_str(), Outcome::Failed.as_str()]
 }
+
+fn count(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or_default()
+}
+
+fn hour_ago() -> Timestamp {
+    laravel::now().minus(1.hours()).timestamp()
+}
+
+/// How long a pending job may wait before the application counts as degraded, in seconds.
+const LONG_WAIT: u64 = 300;
+
+/// How old the last good probe may be before the application counts as down, in seconds.
+const STALE_PROBE: i64 = 60;
 
 #[derive(db::FromRow)]
 struct QueueTotals {
@@ -30,8 +46,9 @@ struct QueueErrors {
     runs: i64,
 }
 
-/// Runs, errors and the mean run time of each queue since `since`.
-async fn by_queue(since: Timestamp) -> laravel::Result<HashMap<(String, String), (u64, u64, Option<f64>)>> {
+/// Runs, errors and the mean run time of each of the application's queues since `since`.
+async fn by_queue(app: &str, since: Timestamp) -> laravel::Result<HashMap<(String, String), (u64, u64, Option<f64>)>> {
+    let window = JobRun::app.eq(app) & JobRun::finished_at.ge(since);
     let totals: Vec<QueueTotals> = db::table(JobRun::META.table)
         .select((
             JobRun::connection,
@@ -39,13 +56,13 @@ async fn by_queue(since: Timestamp) -> laravel::Result<HashMap<(String, String),
             JobRun::id.count().alias("runs"),
             JobRun::duration_ms.avg().alias("average"),
         ))
-        .filter(JobRun::finished_at.ge(since))
+        .filter(window.clone())
         .group_by([JobRun::connection, JobRun::queue])
         .get()
         .await?;
     let failing: Vec<QueueErrors> = db::table(JobRun::META.table)
         .select((JobRun::connection, JobRun::queue, JobRun::id.count().alias("runs")))
-        .filter(JobRun::finished_at.ge(since) & JobRun::outcome.is_in(errors()))
+        .filter(window & JobRun::outcome.is_in(errors()))
         .group_by([JobRun::connection, JobRun::queue])
         .get()
         .await?;
@@ -63,60 +80,229 @@ async fn by_queue(since: Timestamp) -> laravel::Result<HashMap<(String, String),
     Ok(queues)
 }
 
-fn count(value: i64) -> u64 {
-    u64::try_from(value).unwrap_or_default()
-}
-
-/// Every watched queue with its sizes and its last hour.
-pub async fn queue_summaries() -> laravel::Result<Vec<api::QueueSummary>> {
-    let since = laravel::now().minus(1.hours()).timestamp();
-    let totals = by_queue(since).await?;
-    let watched = queues::watched().await?;
-    let paused = queues::paused(&watched).await;
-    let mut summaries = Vec::new();
-
-    for (watched, paused) in watched.into_iter().zip(paused) {
+/// The application's queues: those its last probe saw, and any a job ran on in the last hour,
+/// with their sizes and their last hour.
+pub async fn queue_summaries(app: &str, probe: &ProbeState) -> laravel::Result<Vec<api::QueueSummary>> {
+    let totals = by_queue(app, hour_ago()).await?;
+    let mut summaries: Vec<api::QueueSummary> = Vec::new();
+    let summary = |connection: String, queue: String, sizes, paused| {
         let (processed, errors, average) = totals
-            .get(&(watched.connection.clone(), watched.queue.clone()))
+            .get(&(connection.clone(), queue.clone()))
             .copied()
             .unwrap_or_default();
 
-        summaries.push(api::QueueSummary {
-            sizes: queues::sizes(&watched).await,
+        api::QueueSummary {
+            connection,
+            queue,
+            sizes,
             paused,
-            connection: watched.connection,
-            queue: watched.queue,
             processed_last_hour: processed,
             errors_last_hour: errors,
             average_runtime_ms: average,
-        });
+        }
+    };
+
+    for queue in probe.probe.iter().flat_map(|probe| probe.queues.iter()) {
+        summaries.push(summary(
+            queue.connection.clone(),
+            queue.queue.clone(),
+            queue.sizes,
+            queue.paused,
+        ));
     }
+    for (connection, queue) in totals.keys() {
+        if !summaries
+            .iter()
+            .any(|summary| &summary.connection == connection && &summary.queue == queue)
+        {
+            summaries.push(summary(connection.clone(), queue.clone(), None, false));
+        }
+    }
+    summaries.sort_by(|a, b| (&a.connection, &a.queue).cmp(&(&b.connection, &b.queue)));
 
     Ok(summaries)
 }
 
-/// The dashboard's first screen.
-pub async fn overview() -> laravel::Result<api::Overview> {
+/// One application's dashboard.
+pub async fn overview(app: &AppConfig, probes: &Probes, supervisor: &Supervisor) -> laravel::Result<api::Overview> {
     let now = laravel::now().timestamp();
-    let since = laravel::now().minus(1.hours()).timestamp();
-    let recent = JobRun::query().filter(JobRun::finished_at.ge(since));
+    let name = app.name.as_str();
+    let recent = JobRun::query().filter(JobRun::app.eq(name) & JobRun::finished_at.ge(hour_ago()));
+    let probe = probes.get(name);
 
     let processed = recent.clone().count().await?;
     let errors = recent.clone().filter(JobRun::outcome.is_in(errors())).count().await?;
     let average = recent.clone().avg(JobRun::duration_ms).await?;
     let finished: Vec<Timestamp> = recent.pluck(JobRun::finished_at).await?;
-    let last_run_at = JobRun::query().max(JobRun::finished_at).await?;
+    let last_run_at = JobRun::query()
+        .filter(JobRun::app.eq(name))
+        .max(JobRun::finished_at)
+        .await?;
 
     Ok(api::Overview {
+        app: name.to_owned(),
         now: now.as_second(),
         processed_last_hour: processed,
         errors_last_hour: errors,
-        failed_jobs: FailedJob::query().count().await?,
+        failed_jobs: FailedJob::query().filter(FailedJob::app.eq(name)).count().await?,
         average_runtime_ms: average,
         last_run_at: last_run_at.map(|at: Timestamp| at.as_second()),
         throughput: per_minute(&finished, now),
-        queues: queue_summaries().await?,
+        queues: queue_summaries(name, &probe).await?,
+        workers: supervisor.workers(name),
     })
+}
+
+#[derive(db::FromRow)]
+struct AppTotals {
+    app: String,
+    runs: i64,
+    last: Option<Timestamp>,
+}
+
+#[derive(db::FromRow)]
+struct AppCount {
+    app: String,
+    runs: i64,
+}
+
+/// Every application at a glance, and the throughput of them all.
+pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> laravel::Result<api::Fleet> {
+    let now = laravel::now().timestamp();
+    let since = hour_ago();
+
+    let totals: Vec<AppTotals> = db::table(JobRun::META.table)
+        .select((
+            JobRun::app,
+            JobRun::id.count().alias("runs"),
+            JobRun::finished_at.max().alias("last"),
+        ))
+        .filter(JobRun::finished_at.ge(since))
+        .group_by([JobRun::app])
+        .get()
+        .await?;
+    let failing: Vec<AppCount> = db::table(JobRun::META.table)
+        .select((JobRun::app, JobRun::id.count().alias("runs")))
+        .filter(JobRun::finished_at.ge(since) & JobRun::outcome.is_in(errors()))
+        .group_by([JobRun::app])
+        .get()
+        .await?;
+    let failed: Vec<AppCount> = db::table(FailedJob::META.table)
+        .select((FailedJob::app, FailedJob::id.count().alias("runs")))
+        .group_by([FailedJob::app])
+        .get()
+        .await?;
+    let lasts: Vec<AppTotals> = db::table(JobRun::META.table)
+        .select((
+            JobRun::app,
+            JobRun::id.count().alias("runs"),
+            JobRun::finished_at.max().alias("last"),
+        ))
+        .group_by([JobRun::app])
+        .get()
+        .await?;
+    let finished: Vec<Timestamp> = JobRun::query()
+        .filter(JobRun::finished_at.ge(since))
+        .pluck(JobRun::finished_at)
+        .await?;
+
+    let find = |rows: &[AppCount], app: &str| rows.iter().find(|row| row.app == app).map_or(0, |row| count(row.runs));
+    let mut apps = Vec::new();
+
+    for config in fleet.apps() {
+        let name = config.name.as_str();
+        let probe = probes.get(name);
+        let workers = supervisor.workers(name);
+        let queues = probe
+            .probe
+            .as_ref()
+            .map(|probe| probe.queues.as_slice())
+            .unwrap_or_default();
+
+        let mut summary = api::AppSummary {
+            name: name.to_owned(),
+            health: Health::Healthy,
+            problems: Vec::new(),
+            processed_last_hour: totals
+                .iter()
+                .find(|row| row.app == name)
+                .map_or(0, |row| count(row.runs)),
+            errors_last_hour: find(&failing, name),
+            failed_jobs: find(&failed, name),
+            pending: queues
+                .iter()
+                .filter_map(|queue| queue.sizes)
+                .map(|sizes| sizes.pending)
+                .sum(),
+            longest_wait_seconds: queues.iter().filter_map(|queue| queue.sizes?.wait_seconds).max(),
+            paused_queues: queues
+                .iter()
+                .filter(|queue| queue.paused)
+                .map(|queue| format!("{}:{}", queue.connection, queue.queue))
+                .collect(),
+            last_run_at: lasts
+                .iter()
+                .find(|row| row.app == name)
+                .and_then(|row| row.last)
+                .map(|at| at.as_second()),
+            deployed_at: supervisor.deployed_at(name),
+            workers,
+        };
+        judge(&mut summary, &probe, now.as_second());
+        apps.push(summary);
+    }
+
+    Ok(api::Fleet {
+        now: now.as_second(),
+        apps,
+        throughput: per_minute(&finished, now),
+    })
+}
+
+/// Sets the application's health from what is known of it, with the reasons in words.
+fn judge(summary: &mut api::AppSummary, probe: &ProbeState, now: i64) {
+    let mut down = Vec::new();
+    let mut degraded = Vec::new();
+
+    let fresh = probe.at.is_some_and(|at| now - at <= STALE_PROBE);
+    if !fresh {
+        down.push(match &probe.error {
+            Some(error) => format!("The application does not answer: {error}"),
+            None => "The application has not answered yet".to_owned(),
+        });
+    }
+
+    let running = summary
+        .workers
+        .iter()
+        .filter(|worker| worker.state == WorkerState::Running)
+        .count();
+    let restarting = summary
+        .workers
+        .iter()
+        .filter(|worker| worker.state == WorkerState::Backoff)
+        .count();
+    if !summary.workers.is_empty() && running == 0 {
+        down.push("No worker runs".to_owned());
+    } else if restarting > 0 {
+        degraded.push(format!("{restarting} worker(s) keep exiting"));
+    }
+
+    if let Some(wait) = summary.longest_wait_seconds.filter(|wait| *wait >= LONG_WAIT) {
+        degraded.push(format!("A job has waited {} minutes", wait / 60));
+    }
+    if summary.errors_last_hour > 0 {
+        degraded.push(format!("{} error(s) in the last hour", summary.errors_last_hour));
+    }
+
+    summary.health = if !down.is_empty() {
+        Health::Down
+    } else if !degraded.is_empty() {
+        Health::Degraded
+    } else {
+        Health::Healthy
+    };
+    summary.problems = down.into_iter().chain(degraded).collect();
 }
 
 /// How many of `finished` fall in each of the sixty minutes before `now`, oldest first.
@@ -129,8 +315,7 @@ pub fn per_minute(finished: &[Timestamp], now: Timestamp) -> Vec<u64> {
         if elapsed < 0 {
             continue;
         }
-        let ago = elapsed / 60;
-        if let Ok(ago) = usize::try_from(ago)
+        if let Ok(ago) = usize::try_from(elapsed / 60)
             && ago < 60
         {
             minutes[59 - ago] += 1;
@@ -142,6 +327,7 @@ pub fn per_minute(finished: &[Timestamp], now: Timestamp) -> Vec<u64> {
 
 #[derive(db::FromRow)]
 struct NameTotals {
+    app: String,
     name: String,
     runs: i64,
     average: Option<f64>,
@@ -151,20 +337,26 @@ struct NameTotals {
 
 #[derive(db::FromRow)]
 struct NameErrors {
+    app: String,
     name: String,
     runs: i64,
 }
 
-/// How each kind of job behaved over the last `hours`, busiest first. `search` narrows the names.
-pub async fn job_metrics(hours: i64, search: Option<&str>) -> laravel::Result<Vec<api::JobMetric>> {
+/// How each kind of job behaved over the last `hours`, busiest first, for one application or all.
+/// `search` narrows the names.
+pub async fn job_metrics(app: Option<&str>, hours: i64, search: Option<&str>) -> laravel::Result<Vec<api::JobMetric>> {
     let since = laravel::now().minus(hours.hours()).timestamp();
-    let mut window = JobRun::finished_at.ge(since);
+    let mut window: Condition = JobRun::finished_at.ge(since);
+    if let Some(app) = app {
+        window &= JobRun::app.eq(app);
+    }
     if let Some(search) = search {
         window &= JobRun::name.contains(search);
     }
 
     let totals: Vec<NameTotals> = db::table(JobRun::META.table)
         .select((
+            JobRun::app,
             JobRun::name,
             JobRun::id.count().alias("runs"),
             JobRun::duration_ms.avg().alias("average"),
@@ -172,42 +364,52 @@ pub async fn job_metrics(hours: i64, search: Option<&str>) -> laravel::Result<Ve
             JobRun::finished_at.max().alias("last"),
         ))
         .filter(window.clone())
-        .group_by([JobRun::name])
+        .group_by([JobRun::app, JobRun::name])
         .get()
         .await?;
     let failing: Vec<NameErrors> = db::table(JobRun::META.table)
-        .select((JobRun::name, JobRun::id.count().alias("runs")))
+        .select((JobRun::app, JobRun::name, JobRun::id.count().alias("runs")))
         .filter(window & JobRun::outcome.is_in(errors()))
-        .group_by([JobRun::name])
+        .group_by([JobRun::app, JobRun::name])
         .get()
         .await?;
-    let failing: HashMap<String, u64> = failing.into_iter().map(|row| (row.name, count(row.runs))).collect();
+    let failing: HashMap<(String, String), u64> = failing
+        .into_iter()
+        .map(|row| ((row.app, row.name), count(row.runs)))
+        .collect();
 
     let mut metrics: Vec<api::JobMetric> = totals
         .into_iter()
         .map(|row| api::JobMetric {
-            errors: failing.get(&row.name).copied().unwrap_or_default(),
+            errors: failing
+                .get(&(row.app.clone(), row.name.clone()))
+                .copied()
+                .unwrap_or_default(),
             runs: count(row.runs),
             average_runtime_ms: row.average,
             max_runtime_ms: row.longest.map(count),
             last_run_at: row.last.map(|at| at.as_second()),
+            app: row.app,
             name: row.name,
         })
         .collect();
-    metrics.sort_by(|a, b| b.runs.cmp(&a.runs).then_with(|| a.name.cmp(&b.name)));
+    metrics.sort_by(|a, b| {
+        b.runs
+            .cmp(&a.runs)
+            .then_with(|| (&a.app, &a.name).cmp(&(&b.app, &b.name)))
+    });
 
     Ok(metrics)
 }
 
-/// The queue's snapshots over the last `hours`, oldest first.
-pub async fn history(watched: &Watched, hours: i64) -> laravel::Result<Vec<api::QueuePoint>> {
-    use crate::models::QueueSnapshot;
-
+/// A queue's snapshots over the last `hours`, oldest first.
+pub async fn history(app: &str, connection: &str, queue: &str, hours: i64) -> laravel::Result<Vec<api::QueuePoint>> {
     let since = laravel::now().minus(hours.hours()).timestamp();
     let points = QueueSnapshot::query()
         .filter(
-            QueueSnapshot::connection.eq(&watched.connection)
-                & QueueSnapshot::queue.eq(&watched.queue)
+            QueueSnapshot::app.eq(app)
+                & QueueSnapshot::connection.eq(connection)
+                & QueueSnapshot::queue.eq(queue)
                 & QueueSnapshot::taken_at.ge(since),
         )
         .order_by(QueueSnapshot::taken_at)

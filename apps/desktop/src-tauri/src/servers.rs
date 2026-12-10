@@ -14,7 +14,7 @@ const KEYCHAIN_SERVICE: &str = "online.wident.horizon";
 pub struct Server {
     pub id: String,
     pub name: String,
-    /// The API's address, such as `https://example.com/horizon/api`.
+    /// Where the Horizon answers, such as `http://10.0.0.5:8090`.
     pub url: String,
 }
 

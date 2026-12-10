@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import type { Batch } from '../api/types/Batch';
-import { Card, Empty, ErrorNote, Pager, Refresh, SearchBox, Spinner, Td, Th, Title } from '../components/ui';
+import { AppFilter, Card, Empty, ErrorNote, Pager, Refresh, SearchBox, Spinner, Td, Th, Title } from '../components/ui';
 import { ago, count, dateTime } from '../lib/format';
 import { useNavigation } from '../lib/navigation';
 import { useDebounced, usePoll } from '../lib/usePoll';
@@ -28,23 +28,34 @@ function Progress({ batch }: { batch: Batch }) {
 }
 
 export function Batches() {
-    const { api } = useNavigation();
+    const { api, app: picked, apps } = useNavigation();
+    const [app, setApp] = useState(picked ?? '');
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const settled = useDebounced(search);
-    const { data, error, loading, reload } = usePoll(() => api.batches(settled, page), [api, settled, page]);
+    const { data, error, loading, reload } = usePoll(() => api.batches(app || null, settled, page), [api, app, settled, page]);
 
     return (
         <>
             <Title actions={<Refresh loading={loading} onClick={reload} />}>Batches</Title>
-            <SearchBox
-                value={search}
-                onChange={(value) => {
-                    setSearch(value);
-                    setPage(1);
-                }}
-                placeholder="Find a batch by name or ID"
-            />
+            <div className="flex flex-wrap gap-2">
+                <SearchBox
+                    value={search}
+                    onChange={(value) => {
+                        setSearch(value);
+                        setPage(1);
+                    }}
+                    placeholder="Find a batch by name or ID"
+                />
+                <AppFilter
+                    value={app}
+                    apps={apps}
+                    onChange={(value) => {
+                        setApp(value);
+                        setPage(1);
+                    }}
+                />
+            </div>
             <ErrorNote error={error} />
             <Card>
                 {!data ? (
@@ -56,6 +67,7 @@ export function Batches() {
                         <thead className="border-b border-hairline">
                             <tr>
                                 <Th>Batch</Th>
+                                {!app && <Th>Application</Th>}
                                 <Th>State</Th>
                                 <Th>Progress</Th>
                                 <Th right>Jobs</Th>
@@ -66,13 +78,14 @@ export function Batches() {
                         </thead>
                         <tbody>
                             {data.data.map((batch) => (
-                                <tr key={batch.id} className="border-b border-hairline last:border-0">
+                                <tr key={`${batch.app}:${batch.id}`} className="border-b border-hairline last:border-0">
                                     <Td>
                                         <div className="flex flex-col">
                                             <span className="font-medium">{batch.name || 'Unnamed batch'}</span>
                                             <code className="selectable text-[11px] text-ink-2">{batch.id}</code>
                                         </div>
                                     </Td>
+                                    {!app && <Td muted>{batch.app}</Td>}
                                     <Td>
                                         <State batch={batch} />
                                     </Td>

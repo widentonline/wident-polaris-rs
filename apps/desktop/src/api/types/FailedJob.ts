@@ -3,7 +3,11 @@
 /**
  * A job that failed for good, as the list shows it.
  */
-export type FailedJob = { id: number, job_id: string, name: string, connection: string, queue: string, 
+export type FailedJob = { 
+/**
+ * The failed job's ID in the application.
+ */
+id: number, app: string, job_id: string, name: string, connection: string, queue: string, 
 /**
  * The first line of the error.
  */

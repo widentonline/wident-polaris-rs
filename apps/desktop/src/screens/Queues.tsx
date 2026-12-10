@@ -77,7 +77,7 @@ export function QueueTable({ queues, selected, onSelect }: { queues: QueueSummar
     );
 }
 
-export function Queues() {
+export function Queues({ app }: { app: string }) {
     const { api, focus, go } = useNavigation();
     const [search, setSearch] = useState('');
     const settled = useDebounced(search);
@@ -87,10 +87,10 @@ export function Queues() {
     const [hours, setHours] = useState(6);
     const [notice, setNotice] = useState<string>();
     const [busy, setBusy] = useState(false);
-    const queues = usePoll(() => api.queues(settled), [api, settled]);
+    const queues = usePoll(() => api.queues(app, settled), [api, app, settled]);
     const history = usePoll(
-        () => (selected ? api.history(selected.connection, selected.queue, hours) : Promise.resolve([])),
-        [api, selected?.connection, selected?.queue, hours],
+        () => (selected ? api.history(app, selected.connection, selected.queue, hours) : Promise.resolve([])),
+        [api, app, selected?.connection, selected?.queue, hours],
         30_000,
     );
 
@@ -99,7 +99,7 @@ export function Queues() {
     const act = (action: 'pause' | 'resume') => {
         if (!selected) return;
         setBusy(true);
-        api[action](selected.connection, selected.queue)
+        api[action](app, selected.connection, selected.queue)
             .then((done) => setNotice(done.message))
             .catch((failure) => setNotice(message(failure)))
             .finally(() => {
@@ -110,7 +110,7 @@ export function Queues() {
 
     return (
         <>
-            <Title actions={<Refresh loading={queues.loading} onClick={queues.reload} />}>Queues</Title>
+            <Title actions={<Refresh loading={queues.loading} onClick={queues.reload} />}>Queues of {app}</Title>
             <div className="flex gap-2">
                 <SearchBox value={search} onChange={setSearch} placeholder="Find a queue or connection" />
             </div>

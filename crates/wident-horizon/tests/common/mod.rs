@@ -1,109 +1,144 @@
 #![allow(dead_code)]
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use laravel::container::Registrar;
-use laravel::foundation::{ApplicationBuilder, ServiceProvider};
-use laravel::queue::job;
+use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
-use wident_horizon::{HorizonServiceProvider, QueueControl};
+use serde_json::json;
+use wident_horizon::fleet::{AppConfig, Fleet, Pool};
+use wident_horizon::runner::AppRunner;
 
-laravel::db::migrations!(fn queue_tables = "tests/migrations");
+pub const SHOP_TOKEN: &str = "shop-token-0123456789";
+pub const BLOG_TOKEN: &str = "blog-token-0123456789";
 
-pub const TOKEN: &str = "test-token-0123456789";
+/// A command the fake runner was asked to run: the application, and the arguments.
+type Ran = (String, Vec<String>);
 
-/// The commands the API asked the fake [`QueueControl`] to run, in order.
-pub static RAN: LazyLock<Mutex<Vec<Vec<String>>>> = LazyLock::new(Mutex::default);
+/// The commands the fake runner was asked to run.
+pub static RAN: LazyLock<Mutex<Vec<Ran>>> = LazyLock::new(Mutex::default);
 
-/// Records what it is asked to run instead of running the application's binary.
-pub struct RecordingControl;
+pub fn ran(app: &str, arguments: &[&str]) -> bool {
+    RAN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|(ran, args)| ran == app && args.iter().map(String::as_str).eq(arguments.iter().copied()))
+}
+
+/// Answers for the applications as their connector would: `shop` answers, `blog` is down.
+pub struct FakeRunner;
 
 #[async_trait]
-impl QueueControl for RecordingControl {
-    async fn run(&self, arguments: Vec<String>) -> laravel::Result<String> {
-        RAN.lock().unwrap().push(arguments.clone());
+impl AppRunner for FakeRunner {
+    async fn run(&self, app: &AppConfig, arguments: Vec<String>) -> laravel::Result<String> {
+        RAN.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((app.name.clone(), arguments.clone()));
 
-        Ok(format!("ran {}", arguments.join(" ")))
+        if app.name == "blog" {
+            return Err(laravel::Error::msg("connection refused"));
+        }
+
+        let answer = match arguments.first().map(String::as_str) {
+            Some("horizon:probe") => json!({
+                "default_connection": "database",
+                "queues": [
+                    { "connection": "database", "queue": "default", "paused": false,
+                      "sizes": { "pending": 3, "delayed": 0, "reserved": 1, "wait_seconds": 12, "approximate": false } },
+                    { "connection": "database", "queue": "mail", "paused": true,
+                      "sizes": { "pending": 0, "delayed": 0, "reserved": 0, "wait_seconds": null, "approximate": false } },
+                ],
+                "failed_jobs": 1,
+            }),
+            Some("horizon:sync") => json!({
+                "failed_jobs": [{
+                    "id": 7, "job_id": "job-7", "connection": "database", "queue": "default",
+                    "payload": "{\"display_name\":\"App\\\\Jobs\\\\ChargeCard\"}",
+                    "error": "The card was declined.\nat line 3", "failed_at": 1_765_000_000,
+                }],
+                "batches": [{
+                    "id": "batch-1", "name": "Import", "total_jobs": 10, "pending_jobs": 2, "failed_jobs": 1,
+                    "created_at": 1_765_000_000, "cancelled_at": null, "finished_at": null,
+                }],
+            }),
+            _ => return Ok(format!("ran {}", arguments.join(" "))),
+        };
+
+        Ok(format!("some log line\n{answer}"))
     }
 }
 
-/// Lets the application find the test's jobs.
-struct TestJobs;
-
-impl ServiceProvider for TestJobs {
-    fn register(&self, app: &mut Registrar) {
-        app.discover(env!("CARGO_CRATE_NAME"));
+pub fn app(name: &str, token: &str, binary: PathBuf, pools: Vec<Pool>) -> AppConfig {
+    AppConfig {
+        name: name.to_owned(),
+        dir: std::env::temp_dir(),
+        binary,
+        token: token.to_owned(),
+        queues: Vec::new(),
+        env: Default::default(),
+        pools,
     }
 }
 
-/// An application with the package installed, the `database` queue, and the fake control, on an
-/// in-memory SQLite database, or on the one `HORIZON_TEST_DATABASE_URL` names.
-pub fn configure() -> ApplicationBuilder {
-    let database = std::env::var("HORIZON_TEST_DATABASE_URL").unwrap_or_else(|_| "sqlite::memory:".to_owned());
+pub fn pool(processes: u16) -> Pool {
+    Pool {
+        name: "default".to_owned(),
+        connection: None,
+        queues: Vec::new(),
+        concurrency: 1,
+        min_processes: processes,
+        max_processes: processes,
+        max_jobs: None,
+        max_time: None,
+        scale_after_wait: 30,
+        stop_timeout: 5,
+    }
+}
 
-    Application::configure()
+pub fn fleet() -> Fleet {
+    Fleet::from_apps([
+        app("shop", SHOP_TOKEN, PathBuf::from("/nonexistent/shop"), vec![pool(1)]),
+        app("blog", BLOG_TOKEN, PathBuf::from("/nonexistent/blog"), vec![pool(1)]),
+    ])
+}
+
+/// Horizon with the two applications and the fake runner, on an in-memory SQLite database.
+pub fn configure(fleet: Fleet) -> ApplicationBuilder {
+    wident_horizon::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", database)
-        .with_envs([
-            ("QUEUE_CONNECTION", "database"),
-            ("HORIZON_TOKEN", TOKEN),
-            ("HORIZON_QUEUES", "database:mail"),
-        ])
-        .with_providers(|providers| {
-            providers.add(HorizonServiceProvider);
-            providers.add(TestJobs);
-        })
-        .with_migrations(queue_tables())
-        .with_services(|services| {
-            services.singleton_as(async |_| Ok(Arc::new(RecordingControl) as Arc<dyn QueueControl>));
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_services(move |services| {
+            services.instance(fleet.clone());
+            services.singleton_as(async |_| Ok(Arc::new(FakeRunner) as Arc<dyn AppRunner>));
         })
         .refresh_database()
 }
 
 pub fn create() -> Application {
-    configure().create()
+    configure(fleet()).create()
 }
 
-pub fn without_token() -> Application {
-    configure().with_env("HORIZON_TOKEN", "").create()
+/// Runs the probe of every application, as the tick does.
+pub async fn probe_all(app: &Application) {
+    wident_horizon::upkeep::probe_all(app.resolve().await, app.resolve().await, app.resolve().await).await;
 }
 
-/// A job that succeeds.
-#[derive(laravel::queue::Queueable)]
-pub struct SendReceipt {
-    pub order: u64,
+/// Copies every application's failed jobs and batches, as the tick does.
+pub async fn sync_all(app: &Application) {
+    wident_horizon::upkeep::sync_all(app.resolve().await, app.resolve().await).await;
 }
 
-#[job]
-impl SendReceipt {
-    async fn handle(self) -> laravel::Result<()> {
-        Ok(())
-    }
-}
+/// A token the API accepts.
+pub async fn token(app: &Application) -> String {
+    let output = app.command("token:create tests").await;
+    output.assert_successful();
 
-/// A job that fails for good on its only try.
-#[derive(laravel::queue::Queueable)]
-pub struct ChargeCard {
-    pub order: u64,
-}
-
-#[job(tries = 1)]
-impl ChargeCard {
-    async fn handle(self) -> laravel::Result<()> {
-        Err(laravel::Error::msg(format!(
-            "The card for order {} was declined.\nSecond line.",
-            self.order
-        )))
-    }
-}
-
-/// Runs the worker until the queue is empty.
-pub async fn work(app: &Application) {
-    app.command("queue:work --stop-when-empty").await;
-}
-
-/// Runs the worker on the `mail` queue until it is empty.
-pub async fn work_mail(app: &Application) {
-    app.command("queue:work --queue=mail --stop-when-empty").await;
+    output
+        .output()
+        .lines()
+        .find_map(|line| line.strip_prefix("Token: "))
+        .expect("the token is printed")
+        .trim()
+        .to_owned()
 }

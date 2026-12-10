@@ -1,57 +1,50 @@
+use std::path::PathBuf;
+
 use laravel::config::Section;
 
-/// What the package records, for how long, and who may read it.
+/// Where Horizon finds its applications, and how long it keeps what they report.
 #[derive(Debug, Clone, Section)]
 pub struct HorizonConfig {
-    /// Whether the worker's job runs are recorded and the API answers.
-    #[env("HORIZON_ENABLED", default = true)]
-    pub enabled: bool,
+    /// The file that lists the applications, relative to where Horizon runs.
+    #[env("HORIZON_APPS", default = "horizon.toml")]
+    pub apps: String,
 
-    /// The bearer token the desktop app sends. Without one the API answers nothing but 404, so a
-    /// fresh install shows nobody its queues.
-    #[env("HORIZON_TOKEN")]
-    pub token: Option<String>,
-
-    /// Where the API is served, under the application's own address.
-    #[env("HORIZON_PATH", default = "horizon/api")]
-    pub path: String,
-
-    /// Queues to watch besides the default connection's default queue, as `connection:queue`, comma separated:
-    /// `redis:mail,redis:subscriptions`. A queue a job ran on in the last day is watched anyway.
-    #[env("HORIZON_QUEUES", default = "")]
-    pub queues: String,
-
-    /// Hours a job run and a queue snapshot are kept before `horizon:prune` deletes them.
+    /// Hours a job run and a queue snapshot are kept.
     #[env("HORIZON_KEEP_HOURS", default = 168)]
     pub keep_hours: i64,
 
-    /// Whether the package's migrations run with the application's. An application that owns its
-    /// copy of the two tables turns this off.
-    #[env("HORIZON_LOAD_MIGRATIONS", default = true)]
-    pub load_migrations: bool,
+    /// Seconds between two probes of an application's queues.
+    #[env("HORIZON_PROBE_SECONDS", default = 5)]
+    pub probe_seconds: u64,
+
+    /// Whether Horizon runs the applications' workers. Off, it only shows what they report, for
+    /// workers that another supervisor runs.
+    #[env("HORIZON_SUPERVISE", default = true)]
+    pub supervise: bool,
+
+    /// Where the applications reach Horizon, given to their processes as `HORIZON_URL`. `APP_URL`
+    /// when unset.
+    #[env("HORIZON_CONNECT_URL")]
+    pub connect_url: Option<String>,
 }
 
 impl HorizonConfig {
-    /// The `connection:queue` pairs `HORIZON_QUEUES` names, each once.
-    pub fn named_queues(&self) -> Vec<(String, String)> {
-        let mut queues: Vec<(String, String)> = Vec::new();
-
-        for entry in self.queues.split(',') {
-            let Some((connection, queue)) = entry.trim().split_once(':') else {
-                continue;
-            };
-            let pair = (connection.trim().to_owned(), queue.trim().to_owned());
-
-            if !pair.0.is_empty() && !pair.1.is_empty() && !queues.contains(&pair) {
-                queues.push(pair);
-            }
+    /// Where the applications' connectors send what they report.
+    pub fn connect_url(&self) -> String {
+        match &self.connect_url {
+            Some(url) if !url.trim().is_empty() => url.trim().trim_end_matches('/').to_owned(),
+            _ => laravel::config().app.url.clone(),
         }
-
-        queues
     }
 
-    /// The token, when one is set and not blank.
-    pub fn token(&self) -> Option<&str> {
-        self.token.as_deref().map(str::trim).filter(|token| !token.is_empty())
+    /// The applications file, from the folder Horizon runs in.
+    pub fn apps_path(&self) -> PathBuf {
+        let path = PathBuf::from(&self.apps);
+
+        if path.is_absolute() {
+            path
+        } else {
+            std::env::current_dir().unwrap_or_default().join(path)
+        }
     }
 }

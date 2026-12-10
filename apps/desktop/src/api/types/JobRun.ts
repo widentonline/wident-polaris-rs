@@ -2,9 +2,9 @@
 import type { Outcome } from "./Outcome";
 
 /**
- * One attempt of a job, as the worker reported it.
+ * One attempt of a job, as the application's worker reported it.
  */
-export type JobRun = { id: number, 
+export type JobRun = { id: number, app: string, 
 /**
  * The ID the job's dispatch returned, shared by all of its attempts.
  */

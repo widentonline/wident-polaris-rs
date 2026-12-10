@@ -2,10 +2,12 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 use wident_horizon_api as api;
 
-/// A batch of jobs, in the table the framework keeps them in under its default name.
-#[model(table = "job_batches")]
-pub struct JobBatch {
-    pub id: String,
+/// Horizon's copy of an application's job batch.
+#[model(table = "horizon_batches")]
+pub struct Batch {
+    pub id: u64,
+    pub app: String,
+    pub batch_id: String,
     pub name: Option<String>,
     pub total_jobs: u64,
     pub pending_jobs: u64,
@@ -15,10 +17,11 @@ pub struct JobBatch {
     pub finished_at: Option<Timestamp>,
 }
 
-impl JobBatch {
+impl Batch {
     pub fn to_api(&self) -> api::Batch {
         api::Batch {
-            id: self.id.clone(),
+            app: self.app.clone(),
+            id: self.batch_id.clone(),
             name: self.name.clone(),
             total_jobs: self.total_jobs,
             pending_jobs: self.pending_jobs,

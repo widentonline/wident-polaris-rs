@@ -3,6 +3,6 @@ import type { FailedJobDetail } from "./FailedJobDetail";
 import type { JobRun } from "./JobRun";
 
 /**
- * Every attempt of one job, and the failed job's row while it waits to be retried.
+ * Every attempt of one job, and the failed job while it waits to be retried.
  */
-export type JobDetail = { job_id: string, attempts: Array<JobRun>, failed: FailedJobDetail | null, };
+export type JobDetail = { app: string, job_id: string, attempts: Array<JobRun>, failed: FailedJobDetail | null, };

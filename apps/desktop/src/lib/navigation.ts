@@ -2,7 +2,10 @@ import { createContext, useContext } from 'react';
 
 import type { Api } from '../api/client';
 
-export type Screen = 'dashboard' | 'queues' | 'jobs' | 'failed' | 'metrics' | 'batches' | 'servers';
+export type Screen = 'fleet' | 'dashboard' | 'queues' | 'jobs' | 'failed' | 'metrics' | 'batches' | 'servers';
+
+/** The screens that show one application, and need one picked. */
+export const ONE_APP: Screen[] = ['dashboard', 'queues'];
 
 /** Where a screen opens, when another screen sends the user there. */
 export type Focus = {
@@ -14,7 +17,10 @@ export type Focus = {
 
 export type Navigation = {
     api: Api;
-    go: (screen: Screen, focus?: Focus) => void;
+    /** The application picked, or `null` for all of them. */
+    app: string | null;
+    apps: string[];
+    go: (screen: Screen, focus?: Focus, app?: string | null) => void;
     focus: Focus;
 };
 

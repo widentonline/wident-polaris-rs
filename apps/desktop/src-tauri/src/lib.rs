@@ -58,12 +58,12 @@ fn delete_server(app: AppHandle, id: String) -> Result<(), AppError> {
     Token::forget(&id)
 }
 
-/// Asks an address for its overview with a token, before the server is saved.
+/// Asks a Horizon for its applications with a token, before the server is saved.
 #[tauri::command]
 async fn check_server(url: String, token: String) -> Result<Value, AppError> {
     let url = normalize_url(&url)?;
 
-    client::send(&url, token.trim(), Method::Get, &["overview".to_owned()], &[]).await
+    client::send(&url, token.trim(), Method::Get, &["api".to_owned(), "fleet".to_owned()], &[]).await
 }
 
 /// Calls a saved server's API.

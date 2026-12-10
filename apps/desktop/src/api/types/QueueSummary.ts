@@ -6,11 +6,11 @@ import type { QueueSizes } from "./QueueSizes";
  */
 export type QueueSummary = { connection: string, queue: string, 
 /**
- * `None` when the connection's driver cannot count its jobs.
+ * `None` when the connection's driver cannot count its jobs, or the application has not
+ * answered yet.
  */
 sizes: QueueSizes | null, 
 /**
- * Whether `queue:pause` stopped the workers taking its jobs, for this queue or for all of
- * them. Only a cache store the workers share keeps this.
+ * Whether `queue:pause` stopped the workers taking its jobs, for this queue or for all.
  */
 paused: boolean, processed_last_hour: number, errors_last_hour: number, average_runtime_ms: number | null, };

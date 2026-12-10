@@ -1,17 +1,17 @@
-//! A small application with the package installed, to try the dashboard without one of your own.
+//! A small application with the connector installed, to try Horizon without one of your own.
 //!
-//! It keeps everything in `target/playground.sqlite` and answers on http://127.0.0.1:8010 with
-//! the token `playground`. In three terminals, from the repository's root:
+//! It keeps everything in `playground.sqlite` in the folder it runs in, so two copies in two
+//! folders are two applications. Horizon starts its workers; `horizon.example.toml` at the
+//! repository's root shows how to list it. Its own commands:
 //!
 //! ```sh
-//! cargo run -p wident-horizon --example playground -- migrate
-//! cargo run -p wident-horizon --example playground -- serve --port=8010
-//! cargo run -p wident-horizon --example playground -- queue:work --queue=default,mail,images
-//! cargo run -p wident-horizon --example playground -- playground:dispatch 200
-//! cargo run -p wident-horizon --example playground -- schedule:work
+//! playground migrate
+//! playground playground:dispatch 200
+//! playground horizon:deployed
 //! ```
 //!
-//! Then add `http://127.0.0.1:8010/horizon/api` with the token `playground` in the desktop app.
+//! `HORIZON_URL`, `HORIZON_APP` and `HORIZON_APP_TOKEN` come from Horizon's `horizon.toml`, which
+//! passes them to the workers, or from the environment.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -20,7 +20,7 @@ use laravel::console::{Console, command};
 use laravel::container::Registrar;
 use laravel::foundation::{Application, ServiceProvider};
 use laravel::queue::job;
-use wident_horizon::HorizonServiceProvider;
+use wident_horizon_connector::ConnectorServiceProvider;
 
 laravel::db::migrations!(fn framework_tables = "examples/migrations");
 
@@ -123,23 +123,26 @@ impl ServiceProvider for Playground {
 }
 
 fn main() -> ExitCode {
-    let root = env!("CARGO_MANIFEST_DIR");
-    let database = format!("sqlite://{root}/../../target/playground.sqlite?mode=rwc");
+    let here = std::env::current_dir().unwrap_or_default();
+    let database = format!("sqlite://{}/playground.sqlite?mode=rwc", here.display());
+    let defaults = [
+        ("APP_NAME", "Horizon playground"),
+        ("APP_ENV", "local"),
+        ("APP_KEY", "base64:cGxheWdyb3VuZC1rZXktbm90LWEtc2VjcmV0LTAwMDA="),
+        ("DATABASE_URL", database.as_str()),
+        ("QUEUE_CONNECTION", "database"),
+        // Shared with the workers, so pausing a queue from Horizon reaches them.
+        ("CACHE_STORE", "database"),
+    ];
 
     Application::configure()
-        .with_envs([
-            ("APP_NAME", "Horizon playground"),
-            ("APP_ENV", "local"),
-            ("APP_KEY", "base64:cGxheWdyb3VuZC1rZXktbm90LWEtc2VjcmV0LTAwMDA="),
-            ("DATABASE_URL", database.as_str()),
-            ("QUEUE_CONNECTION", "database"),
-            // Shared with the worker, so pausing a queue from the dashboard reaches it.
-            ("CACHE_STORE", "database"),
-            ("HORIZON_TOKEN", "playground"),
-            ("HORIZON_QUEUES", "database:mail,database:images"),
-        ])
+        .with_envs(
+            defaults
+                .into_iter()
+                .filter(|(name, _)| std::env::var_os(name).is_none()),
+        )
         .with_providers(|providers| {
-            providers.add(HorizonServiceProvider);
+            providers.add(ConnectorServiceProvider);
             providers.add(Playground);
         })
         .with_migrations(framework_tables())

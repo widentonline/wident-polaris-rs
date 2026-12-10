@@ -3,11 +3,16 @@ use laravel::prelude::*;
 use laravel::time::{Dates, ToSpan};
 use wident_horizon_api::{self as api, Outcome};
 
+use super::apps::find;
+use crate::fleet::Fleet;
 use crate::models::{FailedJob, JobRun};
 use crate::stats;
 
 #[laravel::query]
 pub struct JobSearch {
+    /// One application, or all of them.
+    #[validate(max_length(64))]
+    pub app: Option<String>,
     /// Part of the job's name, its ID, or its error.
     #[validate(max_length(200))]
     pub search: Option<String>,
@@ -25,11 +30,12 @@ pub struct JobSearch {
     pub per_page: Option<u64>,
 }
 
-fn present(value: Option<&String>) -> Option<&str> {
+pub fn present(value: Option<&String>) -> Option<&str> {
     value.map(|value| value.trim()).filter(|value| !value.is_empty())
 }
 
-/// The attempts that match every filter given, newest first, a page at a time.
+/// The attempts that match every filter given, across the applications, newest first, a page at
+/// a time.
 pub async fn index(Query(query): Query<JobSearch>) -> laravel::Result<Json<impl serde::Serialize>> {
     let mut filter: Option<Condition> = None;
     let mut and = |condition: Condition| {
@@ -39,6 +45,9 @@ pub async fn index(Query(query): Query<JobSearch>) -> laravel::Result<Json<impl 
         });
     };
 
+    if let Some(app) = present(query.app.as_ref()) {
+        and(JobRun::app.eq(app));
+    }
     if let Some(search) = present(query.search.as_ref()) {
         and(JobRun::name.contains(search) | JobRun::job_id.eq(search) | JobRun::error.contains(search));
     }
@@ -49,7 +58,7 @@ pub async fn index(Query(query): Query<JobSearch>) -> laravel::Result<Json<impl 
         and(JobRun::queue.eq(queue));
     }
     match present(query.outcome.as_ref()) {
-        Some("errors") => and(JobRun::outcome.is_in([Outcome::Retrying.as_str(), Outcome::Failed.as_str()])),
+        Some("errors") => and(JobRun::outcome.is_in(stats::errors())),
         Some(outcome) => {
             let outcome = Outcome::parse(outcome).ok_or_else(|| laravel::abort(422))?;
             and(JobRun::outcome.eq(outcome.as_str()));
@@ -73,17 +82,25 @@ pub async fn index(Query(query): Query<JobSearch>) -> laravel::Result<Json<impl 
     Ok(Json(page.map(|run| run.to_api())))
 }
 
-/// Every attempt of one job, and its failed job's row while it waits to be retried.
-pub async fn show(Params(job_id): Params<String>) -> laravel::Result<Json<api::JobDetail>> {
+/// Every attempt of one job of the application, and its failed job while it waits to be retried.
+pub async fn show(
+    Params((app, job_id)): Params<(String, String)>,
+    fleet: Inject<Fleet>,
+) -> laravel::Result<Json<api::JobDetail>> {
+    let app = find(&fleet, &app)?;
     let attempts = JobRun::query()
-        .filter(JobRun::job_id.eq(&job_id))
+        .filter(JobRun::app.eq(&app.name) & JobRun::job_id.eq(&job_id))
         .order_by(JobRun::attempt)
         .get()
         .await?;
-    let failed = FailedJob::query().filter(FailedJob::job_id.eq(&job_id)).first().await?;
+    let failed = FailedJob::query()
+        .filter(FailedJob::app.eq(&app.name) & FailedJob::job_id.eq(&job_id))
+        .first()
+        .await?;
     laravel::abort_if(attempts.is_empty() && failed.is_none(), 404)?;
 
     Ok(Json(api::JobDetail {
+        app: app.name.clone(),
         job_id,
         attempts: attempts.iter().map(JobRun::to_api).collect(),
         failed: failed.as_ref().map(FailedJob::to_detail),
@@ -92,6 +109,8 @@ pub async fn show(Params(job_id): Params<String>) -> laravel::Result<Json<api::J
 
 #[laravel::query]
 pub struct MetricsWindow {
+    #[validate(max_length(64))]
+    pub app: Option<String>,
     #[validate(between(1, 168))]
     pub hours: Option<i64>,
     /// Part of the job's name.
@@ -101,7 +120,12 @@ pub struct MetricsWindow {
 
 /// How each kind of job behaved over the window, busiest first.
 pub async fn metrics(Query(window): Query<MetricsWindow>) -> laravel::Result<Json<Vec<api::JobMetric>>> {
-    let search = present(window.search.as_ref());
-
-    Ok(Json(stats::job_metrics(window.hours.unwrap_or(24), search).await?))
+    Ok(Json(
+        stats::job_metrics(
+            present(window.app.as_ref()),
+            window.hours.unwrap_or(24),
+            present(window.search.as_ref()),
+        )
+        .await?,
+    ))
 }

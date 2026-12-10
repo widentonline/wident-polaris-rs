@@ -1,9 +1,12 @@
 use laravel::prelude::*;
 use wident_horizon_api as api;
 
-use crate::control::QueueControl;
-use crate::queues::{self, Watched};
+use super::apps::find;
+use crate::fleet::Fleet;
+use crate::probes::Probes;
+use crate::runner::AppRunner;
 use crate::stats;
+use crate::upkeep;
 
 #[laravel::query]
 pub struct QueueSearch {
@@ -12,9 +15,15 @@ pub struct QueueSearch {
     pub search: Option<String>,
 }
 
-/// Every watched queue with its sizes and its last hour, narrowed by `search`.
-pub async fn index(Query(query): Query<QueueSearch>) -> laravel::Result<Json<Vec<api::QueueSummary>>> {
-    let mut queues = stats::queue_summaries().await?;
+/// The application's queues with their sizes and their last hour, narrowed by `search`.
+pub async fn index(
+    Params(app): Params<String>,
+    Query(query): Query<QueueSearch>,
+    fleet: Inject<Fleet>,
+    probes: Inject<Probes>,
+) -> laravel::Result<Json<Vec<api::QueueSummary>>> {
+    let app = find(&fleet, &app)?;
+    let mut queues = stats::queue_summaries(&app.name, &probes.get(&app.name)).await?;
 
     if let Some(search) = query
         .search
@@ -40,50 +49,67 @@ pub struct HistoryWindow {
 
 /// The queue's snapshots over the window, oldest first.
 pub async fn history(
-    Params((connection, queue)): Params<(String, String)>,
+    Params((app, connection, queue)): Params<(String, String, String)>,
     Query(window): Query<HistoryWindow>,
+    fleet: Inject<Fleet>,
 ) -> laravel::Result<Json<Vec<api::QueuePoint>>> {
-    let watched = Watched { connection, queue };
+    let app = find(&fleet, &app)?;
 
-    Ok(Json(stats::history(&watched, window.hours.unwrap_or(24)).await?))
+    Ok(Json(
+        stats::history(&app.name, &connection, &queue, window.hours.unwrap_or(24)).await?,
+    ))
 }
 
-/// A watched queue, or a 404 for one the dashboard does not show.
-async fn watched(connection: String, queue: String) -> laravel::Result<Watched> {
-    let watched = Watched { connection, queue };
-    laravel::abort_unless(queues::watched().await?.contains(&watched), 404)?;
-
-    Ok(watched)
-}
-
-/// Stops the workers taking jobs from the queue until it is continued.
-pub async fn pause(
-    Params((connection, queue)): Params<(String, String)>,
-    control: Inject<dyn QueueControl>,
+/// Runs `queue:pause` or `queue:continue` for a queue the application's last probe saw, then
+/// probes again so the answer shows the change.
+async fn toggle(
+    command: &str,
+    (app, connection, queue): (String, String, String),
+    fleet: &Fleet,
+    probes: &Probes,
+    runner: &dyn AppRunner,
 ) -> laravel::Result<Json<api::Done>> {
-    let watched = watched(connection, queue).await?;
-    let printed = control
-        .run(vec![
-            "queue:pause".to_owned(),
-            format!("{}:{}", watched.connection, watched.queue),
-        ])
-        .await?;
+    let app = find(fleet, &app)?;
+    let known = probes.get(&app.name).probe.is_some_and(|probe| {
+        probe
+            .queues
+            .iter()
+            .any(|probed| probed.connection == connection && probed.queue == queue)
+    });
+    laravel::abort_unless(known, 404)?;
 
-    Ok(Json(api::Done { message: printed }))
+    runner
+        .run(&app, vec![command.to_owned(), format!("{connection}:{queue}")])
+        .await?;
+    upkeep::probe(&app, runner, probes).await;
+
+    let done = if command == "queue:pause" {
+        "paused: its workers take no job from it"
+    } else {
+        "continued: its workers take jobs from it again"
+    };
+
+    Ok(Json(api::Done {
+        message: format!("{queue} on {connection} of {} is {done}.", app.name),
+    }))
+}
+
+/// Stops the application's workers taking jobs from the queue until it is continued.
+pub async fn pause(
+    Params(path): Params<(String, String, String)>,
+    fleet: Inject<Fleet>,
+    probes: Inject<Probes>,
+    runner: Inject<dyn AppRunner>,
+) -> laravel::Result<Json<api::Done>> {
+    toggle("queue:pause", path, &fleet, &probes, &*runner).await
 }
 
 /// Lets the workers take jobs from a paused queue again.
 pub async fn resume(
-    Params((connection, queue)): Params<(String, String)>,
-    control: Inject<dyn QueueControl>,
+    Params(path): Params<(String, String, String)>,
+    fleet: Inject<Fleet>,
+    probes: Inject<Probes>,
+    runner: Inject<dyn AppRunner>,
 ) -> laravel::Result<Json<api::Done>> {
-    let watched = watched(connection, queue).await?;
-    let printed = control
-        .run(vec![
-            "queue:continue".to_owned(),
-            format!("{}:{}", watched.connection, watched.queue),
-        ])
-        .await?;
-
-    Ok(Json(api::Done { message: printed }))
+    toggle("queue:continue", path, &fleet, &probes, &*runner).await
 }

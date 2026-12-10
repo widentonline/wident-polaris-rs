@@ -1,13 +1,19 @@
+import { useState } from 'react';
+
+import { message } from '../api/client';
 import { ThroughputChart } from '../components/charts';
+import { Workers } from '../components/Workers';
 import { Card, ErrorNote, Refresh, Spinner, Stat, Title } from '../components/ui';
 import { ago, count, duration, percent } from '../lib/format';
 import { useNavigation } from '../lib/navigation';
 import { usePoll } from '../lib/usePoll';
 import { QueueTable } from './Queues';
 
-export function Dashboard() {
+export function Dashboard({ app }: { app: string }) {
     const { api, go } = useNavigation();
-    const { data, error, loading, reload } = usePoll(() => api.overview(), [api]);
+    const { data, error, loading, reload } = usePoll(() => api.overview(app), [api, app]);
+    const [notice, setNotice] = useState<string>();
+    const [busy, setBusy] = useState(false);
 
     // A worker that has stopped shows as runs that end a while ago while jobs wait. Jobs on a
     // paused queue wait on purpose.
@@ -16,10 +22,22 @@ export function Dashboard() {
     const idleFor = data?.last_run_at ? data.now - data.last_run_at : null;
     const stalled = waiting > 0 && (idleFor === null || idleFor > 300);
 
+    const restart = () => {
+        setBusy(true);
+        api.restart(app)
+            .then((done) => setNotice(done.message))
+            .catch((failure) => setNotice(message(failure)))
+            .finally(() => {
+                setBusy(false);
+                reload();
+            });
+    };
+
     return (
         <>
-            <Title actions={<Refresh loading={loading} onClick={reload} />}>Dashboard</Title>
+            <Title actions={<Refresh loading={loading} onClick={reload} />}>{app}</Title>
             <ErrorNote error={error} />
+            {notice && <div className="rounded-md bg-sunk px-3 py-2">{notice}</div>}
             {!data ? (
                 !error && <Spinner />
             ) : (
@@ -48,7 +66,15 @@ export function Dashboard() {
                             <ThroughputChart minutes={data.throughput} now={data.now} />
                         </div>
                     </Card>
-                    <Card title={paused > 0 ? `Queues · ${paused} paused` : 'Queues'} actions={<button type="button" className="text-accent hover:underline" onClick={() => go('queues')}>All queues</button>}>
+                    <Workers workers={data.workers} now={data.now} onRestart={restart} busy={busy} />
+                    <Card
+                        title={paused > 0 ? `Queues · ${paused} paused` : 'Queues'}
+                        actions={
+                            <button type="button" className="text-accent hover:underline" onClick={() => go('queues')}>
+                                All queues
+                            </button>
+                        }
+                    >
                         <QueueTable queues={data.queues} />
                     </Card>
                 </>

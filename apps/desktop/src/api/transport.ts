@@ -1,36 +1,57 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 
-/** Inside the desktop app: the window talks to its Rust side. */
-const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+/** Inside the desktop app: the window talks to its Rust side, which holds each server's token. */
+export const inDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-/**
- * Outside it, in `npm run dev` only, a browser tab stands in for the app so the screens can be
- * worked on with the browser's tools: one server, reached through Vite's proxy, which adds the
- * token (see vite.config.ts). A production build has no such path.
- */
-async function preview<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
-    if (!import.meta.env.DEV) throw 'The dashboard runs inside the desktop app.';
+/** The event a call sends when the server says nobody is signed in. */
+export const SIGNED_OUT = 'horizon:signed-out';
 
-    switch (command) {
-        case 'list_servers':
-            return [{ id: 'preview', name: 'Browser preview', url: '/__horizon' }] as T;
-        case 'request': {
-            const path = (args.path as string[]).map(encodeURIComponent).join('/');
-            const query = new URLSearchParams(args.query as [string, string][]).toString();
-            const response = await fetch(`/__horizon/${path}${query ? `?${query}` : ''}`, {
-                method: args.method as string,
-                headers: { Accept: 'application/json' },
-            });
-            const body = await response.json().catch(() => null);
-            if (!response.ok) throw `The server answered ${response.status}: ${body?.message ?? response.statusText}`;
-
-            return body as T;
-        }
-        default:
-            throw `The browser preview cannot ${command.replace('_', ' ')}: use the desktop app.`;
+/** A call the server refused because nobody is signed in. */
+export class SignedOut extends Error {
+    constructor() {
+        super('Sign in to see the dashboard.');
     }
 }
 
-export function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-    return inTauri ? tauriInvoke<T>(command, args) : preview<T>(command, args);
+export type Method = 'GET' | 'POST' | 'DELETE';
+
+/** The value of a cookie, for the CSRF token the framework sets. */
+function cookie(name: string): string | undefined {
+    const found = document.cookie.split('; ').find((entry) => entry.startsWith(`${name}=`));
+
+    return found ? decodeURIComponent(found.slice(name.length + 1)) : undefined;
+}
+
+/**
+ * In a browser, the dashboard is served by Horizon itself, so every call goes to the same origin
+ * with the session cookie. `npm run dev` proxies the same paths to a Horizon (see vite.config.ts).
+ */
+export async function web<T>(method: Method, path: string, query: [string, string][] = [], body?: unknown): Promise<T> {
+    const search = new URLSearchParams(query).toString();
+    const xsrf = cookie('XSRF-TOKEN');
+    const response = await fetch(`${path}${search ? `?${search}` : ''}`, {
+        method,
+        credentials: 'same-origin',
+        headers: {
+            Accept: 'application/json',
+            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+            ...(xsrf ? { 'X-XSRF-TOKEN': xsrf } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const answer = await response.json().catch(() => null);
+
+    if (response.status === 401) {
+        window.dispatchEvent(new Event(SIGNED_OUT));
+        throw new SignedOut();
+    }
+    if (response.status === 422) throw answer?.errors ? Object.values(answer.errors).flat().join(' ') : 'Those details are not right.';
+    if (response.status === 429) throw 'Too many tries: wait a minute.';
+    if (!response.ok) throw `Horizon answered ${response.status}: ${answer?.message ?? response.statusText}`;
+
+    return answer as T;
+}
+
+export function desktop<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+    return tauriInvoke<T>(command, args);
 }

@@ -1,116 +1,172 @@
 # wident-horizon-rs
 
-A queue dashboard for [Laravel Rust](https://crates.io/crates/laravel-rust) applications, in two
-parts:
+One Horizon for every Laravel Rust application on a server. It runs each application's queue
+workers, restarts them when they crash or when the application is deployed, adds workers while
+jobs wait, and records every job attempt, so one dashboard shows and searches the queues of all
+of them.
 
-- **`wident-horizon`**, a package the application installs. It records every job attempt the
-  worker reports, takes a snapshot of each queue's sizes every minute, and serves both as a JSON
-  API behind a bearer token.
-- **Wident Horizon**, a desktop app (Tauri, React, Rust) that reads that API on one or more
-  servers: throughput, queues and their history, a searchable list of runs, failed jobs with
-  retry and forget, metrics per job, and batches.
+Each application keeps its own workers, database and queues. It installs only a small connector,
+which reports its job attempts to Horizon and answers Horizon's questions about its queues. It
+needs no Horizon tables, no dashboard route and no user of its own.
 
-`wident-horizon-api` holds the API's JSON as Rust types, shared by both, and exports their
-TypeScript twins for the app.
+| Crate or folder | What it is |
+| --- | --- |
+| `crates/wident-horizon` | The Horizon server: supervisor, API, web dashboard, its own database. |
+| `crates/wident-horizon-connector` | The package an application installs. |
+| `crates/wident-horizon-api` | The JSON types both sides share, exported to TypeScript. |
+| `apps/desktop` | The dashboard: React, served by Horizon in a browser, and a Tauri desktop app. |
 
-## Installing the package
+## How it works
+
+```
+                 ┌───────────────── Horizon (one per server) ─────────────────┐
+browser ──login──▶  web dashboard + /api        supervisor        database     │
+desktop ──token──▶                                │  ▲                          │
+                 └────────────────────────────────┼──┼──────────────────────────┘
+                                 starts, stops,   │  │ job attempts, deploys
+                                 runs commands    ▼  │ (signed with the app's token)
+                         shop: queue:work ×N  + connector      blog: queue:work + connector
+```
+
+- **Workers.** For each application, Horizon starts `<binary> queue:work` in the application's
+  folder, one process per pool, with the pool's queues and concurrency. A worker that exits is
+  started again, after a backoff when it crashed. A pool grows to `max_processes` while its
+  oldest job waits longer than `scale_after_wait`, and shrinks after two idle minutes.
+- **Deploys.** The deploy script ends with `./app horizon:deployed`. Horizon then sends `SIGTERM`
+  to that application's workers, which finish the jobs in hand and take no new one, and starts
+  fresh ones on the new binary; past `stop_timeout` it kills them. Other applications' workers
+  are left alone. A changed binary triggers the same restart even without the command, so old
+  code never stays in memory.
+- **Data.** The connector sends each job attempt to Horizon every 2 seconds, and on its way out.
+  Horizon asks each application for its queue sizes and paused queues every 5 seconds
+  (`horizon:probe`) and copies its failed jobs and batches every minute (`horizon:sync`).
+- **Actions.** Retry, forget, pause and continue run the framework's `queue:*` commands with the
+  application's binary, so they act on its own database and queues.
+- **Stopping.** On `SIGTERM` or Ctrl+C, Horizon stops every worker the same graceful way before
+  it exits.
+
+## Installing the connector in an application
 
 ```toml
-[dependencies]
-wident-horizon = { git = "https://github.com/widentonline/wident-horizon-rs" }
+# Cargo.toml
+wident-horizon-connector = { git = "https://github.com/widentonline/wident-horizon-rs" }
 ```
 
 ```rust
-Application::configure()
-    .with_providers(|providers| {
-        providers.add(wident_horizon::HorizonServiceProvider);
-    })
+// src/app.rs
+.with_providers(|providers| {
+    providers.add(wident_horizon_connector::ConnectorServiceProvider);
+})
 ```
 
-Then run the migrations. They add `horizon_job_runs` and `horizon_queue_snapshots`. The
-framework's own `failed_jobs` and `job_batches` tables are read as they are.
+Horizon gives the workers it starts everything the connector needs. Only the deploy command
+runs outside Horizon, so the application's `.env` also holds:
 
-The provider registers two scheduled tasks: `horizon:snapshot` every minute and `horizon:prune`
-every hour. Both need the scheduler running (`schedule:work`, or `schedule:run` from cron).
+```env
+HORIZON_URL=http://10.0.0.5:8090
+HORIZON_APP=shop
+HORIZON_APP_TOKEN=the token horizon.toml gives the shop
+```
 
-| Variable | Default | What it does |
-|---|---|---|
-| `HORIZON_TOKEN` | none | The API's bearer token. Without one, the API answers 404. |
-| `HORIZON_ENABLED` | `true` | `false` stops recording and hides the API. |
-| `HORIZON_PATH` | `horizon/api` | Where the API answers. |
-| `HORIZON_QUEUES` | empty | Queues to watch besides the default connection's default queue, as `connection:queue,…`. A queue that ran a job in the last day is watched anyway. |
-| `HORIZON_KEEP_HOURS` | `168` | How long runs and snapshots are kept. |
-| `HORIZON_LOAD_MIGRATIONS` | `true` | `false` when the application publishes the migrations itself. |
+Then in the deploy script, after the new release is in place:
 
-Use a long random token, and serve the API over HTTPS. Pausing a queue only reaches the workers
-when the cache store is shared with them (`database` or `redis`, not `memory`).
+```sh
+./app horizon:deployed
+```
 
-## The API
+`HORIZON_ENABLED=false` turns the connector off, and `HORIZON_BUFFER_LIMIT` (5000) caps how many
+attempts it holds while Horizon cannot be reached.
 
-Every route sits under `HORIZON_PATH` and needs `Authorization: Bearer <HORIZON_TOKEN>`.
+## Running Horizon
 
-| Route | What it answers |
-|---|---|
-| `GET /overview` | The last hour in numbers, attempts per minute, and every watched queue |
-| `GET /queues?search=` | Watched queues with their sizes and last hour |
-| `GET /queues/{connection}/{queue}/history?hours=` | The queue's snapshots |
-| `POST /queues/{connection}/{queue}/pause`, `/continue` | Pauses or resumes the queue |
-| `GET /jobs?search=&outcome=&connection=&queue=&hours=&per_page=&page=` | Attempts, newest first. `search` matches the job's name, its ID or its error. `outcome=errors` keeps the retried and failed ones. |
-| `GET /jobs/metrics?hours=&search=` | Attempts, errors and run times per job |
-| `GET /jobs/{job_id}` | Every attempt of one job, and its failed row |
-| `GET /failed?search=&connection=&queue=` | Failed jobs, newest first |
-| `GET /failed/{id}` | One failed job with its error and payload |
-| `POST /failed/{id}/retry`, `POST /failed/retry`, `DELETE /failed/{id}` | Retry one, retry all, forget one |
-| `GET /batches?search=` | Batches, newest first |
+```sh
+cargo build --release -p wident-horizon
+```
 
-Retrying, forgetting and pausing run the framework's own `queue:retry`, `queue:forget`,
-`queue:pause` and `queue:continue` commands with the application's binary.
+The binary holds the web dashboard; build `apps/desktop` first (`npm ci && npm run build`) to
+embed the current one. In its folder, Horizon reads a `.env` like any Laravel Rust application:
 
-What the worker does not report, the dashboard cannot show: the error of an attempt that was
-retried (only the last attempt's is kept), and the payloads of jobs still waiting on Redis.
+```env
+APP_KEY=base64:...
+APP_URL=http://10.0.0.5:8090
+DATABASE_URL=postgres://horizon@localhost/horizon
+HORIZON_APPS=horizon.toml        # the applications, see horizon.example.toml
+HORIZON_CONNECT_URL=             # where applications reach Horizon, APP_URL when empty
+HORIZON_KEEP_HOURS=168           # how long job attempts and queue snapshots are kept
+HORIZON_PROBE_SECONDS=5
+HORIZON_SUPERVISE=true           # false: only show what the applications report
+```
 
-## The desktop app
+```sh
+wident-horizon migrate --force
+wident-horizon horizon:apps                   # checks horizon.toml and every binary
+wident-horizon user:create you@example.com    # prints a password for the web dashboard
+wident-horizon token:create laptop            # prints a token for the desktop app
+wident-horizon serve --host=10.0.0.5 --port=8090
+```
+
+Bind it to an internal address. As a systemd service:
+
+```ini
+[Unit]
+Description=Wident Horizon
+After=network.target
+
+[Service]
+WorkingDirectory=/srv/horizon
+ExecStart=/srv/horizon/wident-horizon serve --host=10.0.0.5 --port=8090
+KillSignal=SIGTERM
+TimeoutStopSec=330
+Restart=always
+User=deploy
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`TimeoutStopSec` should exceed the longest `stop_timeout`, so systemd does not kill workers that
+are still finishing their jobs. Horizon runs as the user the applications deploy as.
+
+## The dashboard
+
+Open Horizon's address in a browser and sign in. **Applications** shows every application with
+its health, workers, waiting jobs, errors and failed jobs. Picking one shows its dashboard, its
+workers with the last lines each wrote, and its queues. Jobs, Failed jobs, Metrics and Batches
+search across all applications or one.
+
+The desktop app shows several Horizons, for instance production and staging. In **Servers**, add
+Horizon's address with a token from `token:create`; the token stays in the system keychain.
 
 ```sh
 cd apps/desktop
-npm install
-npm run tauri dev     # the app, with hot reload
-npm run tauri build   # an installer for this platform
+npm run dev             # the dashboard in a browser, against HORIZON_PREVIEW_URL (127.0.0.1:8090)
+npm run tauri dev       # the desktop app
 ```
 
-Add a server with its API address, such as `https://example.com/horizon/api`, and its token. The
-token is kept in the system keychain; the server list in the app's configuration folder. Calls
-go out from the app's Rust side, so the token never reaches the page and the server needs no
-CORS rules.
+## Trying it
 
-`npm run dev` on its own serves the screens to a browser tab too, reading one server through
-Vite's proxy: `HORIZON_PREVIEW_URL` and `HORIZON_PREVIEW_TOKEN` name it, the playground below by
-default.
-
-After changing the API's types, regenerate the TypeScript ones:
+The connector's example is a small application with three kinds of jobs. Two copies in two
+folders are two applications:
 
 ```sh
-cargo test -p wident-horizon-api --features ts
+cargo build -p wident-horizon -p wident-horizon-connector --example playground
+mkdir -p try/horizon try/shop try/blog
+cp target/debug/examples/playground try/shop/app
+cp target/debug/examples/playground try/blog/app
+(cd try/shop && ./app migrate --force) && (cd try/blog && ./app migrate --force)
 ```
 
-## Trying it with the playground
-
-`crates/wident-horizon/examples/playground.rs` is a small application with the package and three
-kinds of demo jobs, kept in `target/playground.sqlite`, with the token `playground`:
-
-```sh
-cargo run -p wident-horizon --example playground -- migrate
-cargo run -p wident-horizon --example playground -- serve --port=8010
-cargo run -p wident-horizon --example playground -- queue:work --queue=default,mail,images
-cargo run -p wident-horizon --example playground -- schedule:work
-cargo run -p wident-horizon --example playground -- playground:dispatch 200
-```
+Write `try/horizon/horizon.toml` with `shop` and `blog` (`dir = "../shop"`, `binary = "app"`, a
+token of 16 characters or more each), and `try/horizon/.env` with `APP_KEY`,
+`APP_URL=http://127.0.0.1:8090` and a SQLite `DATABASE_URL`. Then in `try/horizon` run the
+commands under "Running Horizon", and queue work with `./app playground:dispatch 200` in an
+application's folder.
 
 ## Tests
 
 ```sh
-cargo test -p wident-horizon                     # SQLite in memory
-HORIZON_TEST_DATABASE_URL=mysql://… cargo test -p wident-horizon -- --test-threads=1
-cd apps/desktop/src-tauri && cargo test
-cd apps/desktop && npm run typecheck
+cargo test --workspace
+cargo clippy --workspace --all-targets
+cargo test -p wident-horizon-api --features ts   # writes the TypeScript types
+cd apps/desktop && npx tsc --noEmit
 ```

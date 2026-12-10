@@ -2,14 +2,17 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 use serde_json::Value;
 use wident_horizon_api as api;
+use wident_horizon_api::connector::SyncedFailedJob;
 
-/// A job that failed for good, in the table the framework keeps them in. The package reads the
-/// table under its default name, `failed_jobs`, and changes it only through the framework's own
-/// `queue:retry` and `queue:forget`.
-#[model(table = "failed_jobs")]
+/// Horizon's copy of a job that failed for good in an application. The application keeps the
+/// original, and changes it only through its own `queue:retry` and `queue:forget`.
+#[model(table = "horizon_failed_jobs")]
 pub struct FailedJob {
     pub id: u64,
+    pub app: String,
+    pub failed_id: u64,
     pub job_id: String,
+    pub name: String,
     pub connection: String,
     pub queue: String,
     pub payload: String,
@@ -17,21 +20,26 @@ pub struct FailedJob {
     pub failed_at: Timestamp,
 }
 
+/// The payload as JSON, or as the text it is when it is not JSON.
+pub fn payload_value(payload: &str) -> Value {
+    serde_json::from_str(payload).unwrap_or_else(|_| Value::String(payload.to_owned()))
+}
+
+/// The job's name as `queue:failed` gives it: the display name the payload carries, else its
+/// registered name.
+pub fn name_in(payload: &str) -> String {
+    let payload = payload_value(payload);
+
+    ["display_name", "job"]
+        .into_iter()
+        .find_map(|key| payload.get(key).and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
 impl FailedJob {
-    /// The payload as JSON, or as the text it is when it is not JSON.
-    pub fn payload_value(&self) -> Value {
-        serde_json::from_str(&self.payload).unwrap_or_else(|_| Value::String(self.payload.clone()))
-    }
-
-    /// The job's name as `queue:failed` gives it: the display name the payload carries, else its
-    /// registered name.
-    pub fn name(&self) -> String {
-        let payload = self.payload_value();
-
-        ["display_name", "job"]
-            .into_iter()
-            .find_map(|key| payload.get(key).and_then(Value::as_str).map(str::to_owned))
-            .unwrap_or_else(|| "unknown".to_owned())
+    /// The name a synced row gets.
+    pub fn name_of(synced: &SyncedFailedJob) -> String {
+        name_in(&synced.payload)
     }
 
     /// The first line of the error.
@@ -41,9 +49,10 @@ impl FailedJob {
 
     pub fn to_api(&self) -> api::FailedJob {
         api::FailedJob {
-            id: self.id,
+            id: self.failed_id,
+            app: self.app.clone(),
             job_id: self.job_id.clone(),
-            name: self.name(),
+            name: self.name.clone(),
             connection: self.connection.clone(),
             queue: self.queue.clone(),
             message: self.message(),
@@ -53,13 +62,14 @@ impl FailedJob {
 
     pub fn to_detail(&self) -> api::FailedJobDetail {
         api::FailedJobDetail {
-            id: self.id,
+            id: self.failed_id,
+            app: self.app.clone(),
             job_id: self.job_id.clone(),
-            name: self.name(),
+            name: self.name.clone(),
             connection: self.connection.clone(),
             queue: self.queue.clone(),
             error: self.error.clone(),
-            payload: self.payload_value(),
+            payload: payload_value(&self.payload),
             failed_at: self.failed_at.as_second(),
         }
     }

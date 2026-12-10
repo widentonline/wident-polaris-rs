@@ -1,34 +1,40 @@
 import { useState } from 'react';
 
 import type { JobRun } from '../api/types/JobRun';
-import { Card, Code, Drawer, Empty, ErrorNote, Field, HOURS_OPTIONS, JobName, OUTCOME_OPTIONS, OutcomeBadge, Pager, Refresh, SearchBox, Select, Spinner, Td, Th, Title } from '../components/ui';
+import { AppFilter, Card, Code, Drawer, Empty, ErrorNote, Field, HOURS_OPTIONS, JobName, OUTCOME_OPTIONS, OutcomeBadge, Pager, Refresh, SearchBox, Select, Spinner, Td, Th, Title } from '../components/ui';
 import { ago, count, dateTime, duration } from '../lib/format';
 import { useNavigation } from '../lib/navigation';
 import { useDebounced, usePoll } from '../lib/usePoll';
 
-/** Every queue the server watches, as `connection:queue` options. */
-export function useQueueOptions(): [string, string][] {
+/** The application's queues, as `connection:queue` options. With every application, none. */
+export function useQueueOptions(app: string): [string, string][] {
     const { api } = useNavigation();
-    const { data } = usePoll(() => api.queues(''), [api], 60_000);
+    const { data } = usePoll(() => (app ? api.queues(app, '') : Promise.resolve([])), [api, app], 60_000);
 
     return [['', 'All queues'], ...(data ?? []).map((queue): [string, string] => [`${queue.connection}:${queue.queue}`, `${queue.queue} on ${queue.connection}`])];
 }
 
+/** The `connection` and `queue` of a `connection:queue` option. */
+export function splitQueue(queue: string): [string | undefined, string | undefined] {
+    return queue ? [queue.slice(0, queue.indexOf(':')), queue.slice(queue.indexOf(':') + 1)] : [undefined, undefined];
+}
+
 export function Jobs() {
-    const { api, focus } = useNavigation();
+    const { api, focus, app: picked, apps } = useNavigation();
+    const [app, setApp] = useState(picked ?? '');
     const [search, setSearch] = useState(focus.search ?? '');
     const [outcome, setOutcome] = useState(focus.outcome ?? '');
     const [hours, setHours] = useState(24);
     const [queue, setQueue] = useState(focus.connection && focus.queue ? `${focus.connection}:${focus.queue}` : '');
     const [page, setPage] = useState(1);
-    const [open, setOpen] = useState<string>();
+    const [open, setOpen] = useState<JobRun>();
     const settled = useDebounced(search);
-    const queues = useQueueOptions();
-    const [connectionName, queueName] = queue ? [queue.slice(0, queue.indexOf(':')), queue.slice(queue.indexOf(':') + 1)] : [undefined, undefined];
+    const queues = useQueueOptions(app);
+    const [connectionName, queueName] = splitQueue(queue);
 
     const { data, error, loading, reload } = usePoll(
-        () => api.jobs({ search: settled, outcome, hours, connection: connectionName, queue: queueName, per_page: 50 }, page),
-        [api, settled, outcome, hours, queue, page],
+        () => api.jobs({ app, search: settled, outcome, hours, connection: connectionName, queue: queueName, per_page: 50 }, page),
+        [api, app, settled, outcome, hours, queue, page],
     );
     const filter = <T,>(set: (value: T) => void) => (value: T) => {
         set(value);
@@ -40,8 +46,16 @@ export function Jobs() {
             <Title actions={<Refresh loading={loading} onClick={reload} />}>Jobs</Title>
             <div className="flex flex-wrap gap-2">
                 <SearchBox value={search} onChange={filter(setSearch)} placeholder="Find by job, job ID or error" />
+                <AppFilter
+                    value={app}
+                    apps={apps}
+                    onChange={filter((value: string) => {
+                        setApp(value);
+                        setQueue('');
+                    })}
+                />
                 <Select label="Outcome" value={outcome} onChange={filter(setOutcome)} options={OUTCOME_OPTIONS} />
-                <Select label="Queue" value={queue} onChange={filter(setQueue)} options={queues.some(([value]) => value === queue) ? queues : [...queues, [queue, queue]]} />
+                {app && <Select label="Queue" value={queue} onChange={filter(setQueue)} options={queues.some(([value]) => value === queue) ? queues : [...queues, [queue, queue]]} />}
                 <Select label="Period" value={hours} onChange={filter(setHours)} options={HOURS_OPTIONS} />
             </div>
             <ErrorNote error={error} />
@@ -58,6 +72,7 @@ export function Jobs() {
                                 <Th className="w-32">
                                     <span className="sr-only">Outcome</span>
                                 </Th>
+                                {!app && <Th className="w-32">Application</Th>}
                                 <Th>Queue</Th>
                                 <Th right className="w-16">
                                     Try
@@ -72,7 +87,7 @@ export function Jobs() {
                         </thead>
                         <tbody>
                             {data.data.map((run) => (
-                                <tr key={run.id} onClick={() => setOpen(run.job_id)} className="cursor-pointer border-b border-hairline last:border-0 hover:bg-sunk">
+                                <tr key={run.id} onClick={() => setOpen(run)} className="cursor-pointer border-b border-hairline last:border-0 hover:bg-sunk">
                                     <Td>
                                         <div className="flex min-w-0 flex-col">
                                             <JobName name={run.name} />
@@ -82,6 +97,11 @@ export function Jobs() {
                                     <Td>
                                         <OutcomeBadge outcome={run.outcome} />
                                     </Td>
+                                    {!app && (
+                                        <Td muted className="truncate">
+                                            {run.app}
+                                        </Td>
+                                    )}
                                     <Td muted className="truncate">
                                         {run.queue} on {run.connection}
                                     </Td>
@@ -101,7 +121,7 @@ export function Jobs() {
                 )}
                 {data && <Pager page={data.current_page} last={data.last_page} total={data.total} onPage={setPage} />}
             </Card>
-            {open && <JobDrawer jobId={open} onClose={() => setOpen(undefined)} />}
+            {open && <JobDrawer app={open.app} jobId={open.job_id} onClose={() => setOpen(undefined)} />}
         </>
     );
 }
@@ -125,9 +145,9 @@ function Attempt({ run }: { run: JobRun }) {
     );
 }
 
-export function JobDrawer({ jobId, onClose }: { jobId: string; onClose: () => void }) {
+export function JobDrawer({ app, jobId, onClose }: { app: string; jobId: string; onClose: () => void }) {
     const { api, go } = useNavigation();
-    const { data, error } = usePoll(() => api.job(jobId), [api, jobId], null);
+    const { data, error } = usePoll(() => api.job(app, jobId), [api, app, jobId], null);
     const first = data?.attempts[0];
 
     return (
@@ -138,6 +158,7 @@ export function JobDrawer({ jobId, onClose }: { jobId: string; onClose: () => vo
             ) : (
                 <div className="space-y-5">
                     <dl>
+                        <Field label="Application">{data.app}</Field>
                         <Field label="Job ID">
                             <code>{data.job_id}</code>
                         </Field>
@@ -155,7 +176,7 @@ export function JobDrawer({ jobId, onClose }: { jobId: string; onClose: () => vo
                     {data.failed && (
                         <section className="rounded-md border border-critical/40 p-3">
                             <p>This job failed for good and waits in the failed jobs.</p>
-                            <button type="button" className="mt-1 text-accent hover:underline" onClick={() => go('failed', { search: data.job_id })}>
+                            <button type="button" className="mt-1 text-accent hover:underline" onClick={() => go('failed', { search: data.job_id }, data.app)}>
                                 Open it in Failed jobs
                             </button>
                         </section>
