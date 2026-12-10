@@ -8,4 +8,9 @@ export type QueueSummary = { connection: string, queue: string,
 /**
  * `None` when the connection's driver cannot count its jobs.
  */
-sizes: QueueSizes | null, processed_last_hour: number, errors_last_hour: number, average_runtime_ms: number | null, };
+sizes: QueueSizes | null, 
+/**
+ * Whether `queue:pause` stopped the workers taking its jobs, for this queue or for all of
+ * them. Only a cache store the workers share keeps this.
+ */
+paused: boolean, processed_last_hour: number, errors_last_hour: number, average_runtime_ms: number | null, };

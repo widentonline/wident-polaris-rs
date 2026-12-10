@@ -9,8 +9,10 @@ export function Dashboard() {
     const { api, go } = useNavigation();
     const { data, error, loading, reload } = usePoll(() => api.overview(), [api]);
 
-    // A worker that has stopped shows as runs that end a while ago while jobs wait.
-    const waiting = data?.queues.reduce((sum, queue) => sum + (queue.sizes?.pending ?? 0), 0) ?? 0;
+    // A worker that has stopped shows as runs that end a while ago while jobs wait. Jobs on a
+    // paused queue wait on purpose.
+    const waiting = data?.queues.filter((queue) => !queue.paused).reduce((sum, queue) => sum + (queue.sizes?.pending ?? 0), 0) ?? 0;
+    const paused = data?.queues.filter((queue) => queue.paused).length ?? 0;
     const idleFor = data?.last_run_at ? data.now - data.last_run_at : null;
     const stalled = waiting > 0 && (idleFor === null || idleFor > 300);
 
@@ -46,7 +48,7 @@ export function Dashboard() {
                             <ThroughputChart minutes={data.throughput} now={data.now} />
                         </div>
                     </Card>
-                    <Card title="Queues" actions={<button type="button" className="text-accent hover:underline" onClick={() => go('queues')}>All queues</button>}>
+                    <Card title={paused > 0 ? `Queues · ${paused} paused` : 'Queues'} actions={<button type="button" className="text-accent hover:underline" onClick={() => go('queues')}>All queues</button>}>
                         <QueueTable queues={data.queues} />
                     </Card>
                 </>

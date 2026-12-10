@@ -126,6 +126,10 @@ pub struct QueueSummary {
     pub queue: String,
     /// `None` when the connection's driver cannot count its jobs.
     pub sizes: Option<QueueSizes>,
+    /// Whether `queue:pause` stopped the workers taking its jobs, for this queue or for all of
+    /// them. Only a cache store the workers share keeps this.
+    #[serde(default)]
+    pub paused: bool,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub processed_last_hour: u64,
     #[cfg_attr(feature = "ts", ts(type = "number"))]

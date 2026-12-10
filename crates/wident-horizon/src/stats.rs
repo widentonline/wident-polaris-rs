@@ -71,9 +71,11 @@ fn count(value: i64) -> u64 {
 pub async fn queue_summaries() -> laravel::Result<Vec<api::QueueSummary>> {
     let since = laravel::now().minus(1.hours()).timestamp();
     let totals = by_queue(since).await?;
+    let watched = queues::watched().await?;
+    let paused = queues::paused(&watched).await;
     let mut summaries = Vec::new();
 
-    for watched in queues::watched().await? {
+    for (watched, paused) in watched.into_iter().zip(paused) {
         let (processed, errors, average) = totals
             .get(&(watched.connection.clone(), watched.queue.clone()))
             .copied()
@@ -81,6 +83,7 @@ pub async fn queue_summaries() -> laravel::Result<Vec<api::QueueSummary>> {
 
         summaries.push(api::QueueSummary {
             sizes: queues::sizes(&watched).await,
+            paused,
             connection: watched.connection,
             queue: watched.queue,
             processed_last_hour: processed,

@@ -86,3 +86,30 @@ pub async fn sizes(watched: &Watched) -> Option<api::QueueSizes> {
         approximate: sizes.approximate,
     })
 }
+
+/// The cache key `queue:pause --all` writes. The framework keeps its keys to itself, so they are
+/// repeated here, and the tests run the real commands to catch a change.
+const ALL_PAUSED: &str = "laravel:queues-paused";
+
+/// The cache key `queue:pause connection:queue` writes.
+fn paused_key(watched: &Watched) -> String {
+    format!("laravel:queue-paused:{}:{}", watched.connection, watched.queue)
+}
+
+/// Whether each queue is paused, in the order given, read in one call to the default cache store,
+/// the one the framework's pause commands write to. A cache that cannot be read counts as not
+/// paused: the dashboard still shows the queues.
+pub async fn paused(queues: &[Watched]) -> Vec<bool> {
+    let keys = std::iter::once(ALL_PAUSED.to_owned()).chain(queues.iter().map(paused_key));
+
+    match laravel::cache::many::<serde_json::Value>(keys).await {
+        Ok(values) => {
+            let all = values.first().is_some_and(Option::is_some);
+            values.iter().skip(1).map(|value| all || value.is_some()).collect()
+        }
+        Err(error) => {
+            tracing::debug!(target: "wident_horizon", %error, "Could not read which queues are paused");
+            vec![false; queues.len()]
+        }
+    }
+}

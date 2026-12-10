@@ -1,4 +1,4 @@
-import { Pause, Play } from 'lucide-react';
+import { Pause, PauseCircle, Play } from 'lucide-react';
 import { useState } from 'react';
 
 import { message } from '../api/client';
@@ -17,6 +17,16 @@ function Wait({ seconds }: { seconds: number | null | undefined }) {
     const text = seconds < 60 ? `${seconds} s` : duration(seconds * 1000);
 
     return seconds > 300 ? <strong className="text-critical">{text}</strong> : <>{text}</>;
+}
+
+/** A paused queue, as icon and word: its jobs wait on purpose. */
+function PausedBadge() {
+    return (
+        <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-warning/50 bg-warning/10 px-2 py-px text-[11px] font-medium">
+            <PauseCircle size={12} className="text-warning" />
+            Paused
+        </span>
+    );
 }
 
 export function QueueTable({ queues, selected, onSelect }: { queues: QueueSummary[]; selected?: string; onSelect?: (queue: QueueSummary) => void }) {
@@ -47,6 +57,7 @@ export function QueueTable({ queues, selected, onSelect }: { queues: QueueSummar
                     >
                         <Td>
                             <span className="font-medium">{queue.queue}</span> <span className="text-ink-2">on {queue.connection}</span>
+                            {queue.paused && <PausedBadge />}
                         </Td>
                         <Td right>{queue.sizes ? count(queue.sizes.pending) : <span className="text-ink-2" title="This driver cannot count its jobs">n/a</span>}</Td>
                         <Td right>{count(queue.sizes?.delayed)}</Td>
@@ -83,13 +94,18 @@ export function Queues() {
         30_000,
     );
 
+    const current = queues.data?.find((queue) => selected && key(queue) === key(selected));
+
     const act = (action: 'pause' | 'resume') => {
         if (!selected) return;
         setBusy(true);
         api[action](selected.connection, selected.queue)
             .then((done) => setNotice(done.message))
             .catch((failure) => setNotice(message(failure)))
-            .finally(() => setBusy(false));
+            .finally(() => {
+                setBusy(false);
+                queues.reload();
+            });
     };
 
     return (
@@ -111,18 +127,22 @@ export function Queues() {
                     title={
                         <>
                             {selected.queue} <span className="font-normal text-ink-2">on {selected.connection}</span>
+                            {current?.paused && <PausedBadge />}
                         </>
                     }
                     actions={
                         <>
                             <Select label="Period" value={hours} onChange={setHours} options={HOURS_OPTIONS} />
                             <Button onClick={() => go('jobs', { connection: selected.connection, queue: selected.queue })}>Its jobs</Button>
-                            <Button onClick={() => act('pause')} disabled={busy} title="Workers stop taking jobs from this queue">
-                                <Pause size={14} /> Pause
-                            </Button>
-                            <Button onClick={() => act('resume')} disabled={busy}>
-                                <Play size={14} /> Continue
-                            </Button>
+                            {current?.paused ? (
+                                <Button tone="primary" onClick={() => act('resume')} disabled={busy} title="Workers take jobs from this queue again">
+                                    <Play size={14} /> Continue
+                                </Button>
+                            ) : (
+                                <Button onClick={() => act('pause')} disabled={busy} title="Workers stop taking jobs from this queue">
+                                    <Pause size={14} /> Pause
+                                </Button>
+                            )}
                         </>
                     }
                 >

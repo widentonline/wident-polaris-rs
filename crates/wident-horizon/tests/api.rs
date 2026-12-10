@@ -307,3 +307,24 @@ async fn lists_no_batches_when_there_are_none(app: Application) {
 
     assert_eq!(batches.total, 0);
 }
+
+#[laravel::test(app = common::create)]
+async fn shows_which_queues_the_frameworks_pause_commands_paused(app: Application) {
+    let paused = async || -> Vec<(String, bool)> {
+        let queues: Vec<QueueSummary> = read(app.get(format!("{API}/queues")).token(TOKEN).await.assert_ok().json());
+
+        queues.into_iter().map(|queue| (queue.queue, queue.paused)).collect()
+    };
+    let expect = |default: bool, mail: bool| vec![("default".to_owned(), default), ("mail".to_owned(), mail)];
+
+    assert_eq!(paused().await, expect(false, false));
+
+    app.command("queue:pause database:mail").await.assert_successful();
+    assert_eq!(paused().await, expect(false, true));
+
+    app.command("queue:continue database:mail").await.assert_successful();
+    assert_eq!(paused().await, expect(false, false));
+
+    app.command("queue:pause --all").await.assert_successful();
+    assert_eq!(paused().await, expect(true, true));
+}
