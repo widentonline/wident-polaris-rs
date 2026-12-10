@@ -1,0 +1,167 @@
+import { useState } from 'react';
+
+import type { JobRun } from '../api/types/JobRun';
+import { Card, Code, Drawer, Empty, ErrorNote, Field, HOURS_OPTIONS, JobName, OUTCOME_OPTIONS, OutcomeBadge, Pager, Refresh, SearchBox, Select, Spinner, Td, Th, Title } from '../components/ui';
+import { ago, count, dateTime, duration } from '../lib/format';
+import { useNavigation } from '../lib/navigation';
+import { useDebounced, usePoll } from '../lib/usePoll';
+
+/** Every queue the server watches, as `connection:queue` options. */
+export function useQueueOptions(): [string, string][] {
+    const { api } = useNavigation();
+    const { data } = usePoll(() => api.queues(''), [api], 60_000);
+
+    return [['', 'All queues'], ...(data ?? []).map((queue): [string, string] => [`${queue.connection}:${queue.queue}`, `${queue.queue} on ${queue.connection}`])];
+}
+
+export function Jobs() {
+    const { api, focus } = useNavigation();
+    const [search, setSearch] = useState(focus.search ?? '');
+    const [outcome, setOutcome] = useState(focus.outcome ?? '');
+    const [hours, setHours] = useState(24);
+    const [queue, setQueue] = useState(focus.connection && focus.queue ? `${focus.connection}:${focus.queue}` : '');
+    const [page, setPage] = useState(1);
+    const [open, setOpen] = useState<string>();
+    const settled = useDebounced(search);
+    const queues = useQueueOptions();
+    const [connectionName, queueName] = queue ? [queue.slice(0, queue.indexOf(':')), queue.slice(queue.indexOf(':') + 1)] : [undefined, undefined];
+
+    const { data, error, loading, reload } = usePoll(
+        () => api.jobs({ search: settled, outcome, hours, connection: connectionName, queue: queueName, per_page: 50 }, page),
+        [api, settled, outcome, hours, queue, page],
+    );
+    const filter = <T,>(set: (value: T) => void) => (value: T) => {
+        set(value);
+        setPage(1);
+    };
+
+    return (
+        <>
+            <Title actions={<Refresh loading={loading} onClick={reload} />}>Jobs</Title>
+            <div className="flex flex-wrap gap-2">
+                <SearchBox value={search} onChange={filter(setSearch)} placeholder="Find by job, job ID or error" />
+                <Select label="Outcome" value={outcome} onChange={filter(setOutcome)} options={OUTCOME_OPTIONS} />
+                <Select label="Queue" value={queue} onChange={filter(setQueue)} options={queues.some(([value]) => value === queue) ? queues : [...queues, [queue, queue]]} />
+                <Select label="Period" value={hours} onChange={filter(setHours)} options={HOURS_OPTIONS} />
+            </div>
+            <ErrorNote error={error} />
+            <Card>
+                {!data ? (
+                    !error && <Spinner />
+                ) : data.data.length === 0 ? (
+                    <Empty>No attempt matches in this period.</Empty>
+                ) : (
+                    <table className="w-full table-fixed">
+                        <thead className="border-b border-hairline">
+                            <tr>
+                                <Th className="w-[44%]">Job</Th>
+                                <Th className="w-32">
+                                    <span className="sr-only">Outcome</span>
+                                </Th>
+                                <Th>Queue</Th>
+                                <Th right className="w-16">
+                                    Try
+                                </Th>
+                                <Th right className="w-24">
+                                    Run time
+                                </Th>
+                                <Th right className="w-28">
+                                    Ended
+                                </Th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {data.data.map((run) => (
+                                <tr key={run.id} onClick={() => setOpen(run.job_id)} className="cursor-pointer border-b border-hairline last:border-0 hover:bg-sunk">
+                                    <Td>
+                                        <div className="flex min-w-0 flex-col">
+                                            <JobName name={run.name} />
+                                            {run.error && <span className="truncate text-critical">{run.error.split('\n')[0]}</span>}
+                                        </div>
+                                    </Td>
+                                    <Td>
+                                        <OutcomeBadge outcome={run.outcome} />
+                                    </Td>
+                                    <Td muted className="truncate">
+                                        {run.queue} on {run.connection}
+                                    </Td>
+                                    <Td right>
+                                        {run.attempt}
+                                    </Td>
+                                    <Td right>
+                                        {duration(run.duration_ms)}
+                                    </Td>
+                                    <Td right muted>
+                                        <span title={dateTime(run.finished_at)}>{ago(run.finished_at)}</span>
+                                    </Td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
+                {data && <Pager page={data.current_page} last={data.last_page} total={data.total} onPage={setPage} />}
+            </Card>
+            {open && <JobDrawer jobId={open} onClose={() => setOpen(undefined)} />}
+        </>
+    );
+}
+
+function Attempt({ run }: { run: JobRun }) {
+    return (
+        <div className="border-b border-hairline py-3 last:border-0">
+            <div className="flex items-center justify-between">
+                <span className="font-medium">Try {run.attempt}</span>
+                <OutcomeBadge outcome={run.outcome} />
+            </div>
+            <div className="mt-1 text-ink-2">
+                Ran {duration(run.duration_ms)}, ended {dateTime(run.finished_at)}
+            </div>
+            {run.error && (
+                <div className="mt-2">
+                    <Code>{run.error}</Code>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function JobDrawer({ jobId, onClose }: { jobId: string; onClose: () => void }) {
+    const { api, go } = useNavigation();
+    const { data, error } = usePoll(() => api.job(jobId), [api, jobId], null);
+    const first = data?.attempts[0];
+
+    return (
+        <Drawer title={first ? <JobName name={first.name} /> : 'Job'} onClose={onClose}>
+            <ErrorNote error={error} />
+            {!data ? (
+                !error && <Spinner />
+            ) : (
+                <div className="space-y-5">
+                    <dl>
+                        <Field label="Job ID">
+                            <code>{data.job_id}</code>
+                        </Field>
+                        {first && (
+                            <Field label="Queue">
+                                {first.queue} on {first.connection}
+                            </Field>
+                        )}
+                        <Field label="Attempts">{count(data.attempts.length)}</Field>
+                    </dl>
+                    <section>
+                        <h3 className="mb-1 font-semibold">Attempts</h3>
+                        {data.attempts.length === 0 ? <p className="text-ink-2">No attempt is recorded: they may have been pruned.</p> : data.attempts.map((run) => <Attempt key={run.id} run={run} />)}
+                    </section>
+                    {data.failed && (
+                        <section className="rounded-md border border-critical/40 p-3">
+                            <p>This job failed for good and waits in the failed jobs.</p>
+                            <button type="button" className="mt-1 text-accent hover:underline" onClick={() => go('failed', { search: data.job_id })}>
+                                Open it in Failed jobs
+                            </button>
+                        </section>
+                    )}
+                </div>
+            )}
+        </Drawer>
+    );
+}

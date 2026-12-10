@@ -1,0 +1,56 @@
+import { ThroughputChart } from '../components/charts';
+import { Card, ErrorNote, Refresh, Spinner, Stat, Title } from '../components/ui';
+import { ago, count, duration, percent } from '../lib/format';
+import { useNavigation } from '../lib/navigation';
+import { usePoll } from '../lib/usePoll';
+import { QueueTable } from './Queues';
+
+export function Dashboard() {
+    const { api, go } = useNavigation();
+    const { data, error, loading, reload } = usePoll(() => api.overview(), [api]);
+
+    // A worker that has stopped shows as runs that end a while ago while jobs wait.
+    const waiting = data?.queues.reduce((sum, queue) => sum + (queue.sizes?.pending ?? 0), 0) ?? 0;
+    const idleFor = data?.last_run_at ? data.now - data.last_run_at : null;
+    const stalled = waiting > 0 && (idleFor === null || idleFor > 300);
+
+    return (
+        <>
+            <Title actions={<Refresh loading={loading} onClick={reload} />}>Dashboard</Title>
+            <ErrorNote error={error} />
+            {!data ? (
+                !error && <Spinner />
+            ) : (
+                <>
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+                        <Stat label="Attempts, last hour" value={count(data.processed_last_hour)} />
+                        <Stat
+                            label="Errors, last hour"
+                            value={count(data.errors_last_hour)}
+                            hint={data.processed_last_hour > 0 ? `${percent(data.errors_last_hour, data.processed_last_hour)} of attempts` : undefined}
+                            tone={data.errors_last_hour > 0 ? 'warning' : undefined}
+                        />
+                        <button type="button" className="text-left" onClick={() => go('failed')}>
+                            <Stat label="Failed jobs" value={count(data.failed_jobs)} hint="waiting for a retry" tone={data.failed_jobs > 0 ? 'critical' : undefined} />
+                        </button>
+                        <Stat label="Average run time" value={duration(data.average_runtime_ms)} hint="last hour" />
+                        <Stat
+                            label="Last attempt ended"
+                            value={ago(data.last_run_at, data.now)}
+                            hint={stalled ? `${count(waiting)} jobs wait: is a worker running?` : undefined}
+                            tone={stalled ? 'critical' : undefined}
+                        />
+                    </div>
+                    <Card>
+                        <div className="p-4">
+                            <ThroughputChart minutes={data.throughput} now={data.now} />
+                        </div>
+                    </Card>
+                    <Card title="Queues" actions={<button type="button" className="text-accent hover:underline" onClick={() => go('queues')}>All queues</button>}>
+                        <QueueTable queues={data.queues} />
+                    </Card>
+                </>
+            )}
+        </>
+    );
+}
