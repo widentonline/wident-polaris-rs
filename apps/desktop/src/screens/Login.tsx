@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 
 import { account, message } from '../api/client';
 import type { Me } from '../api/types/Me';
+import { Brand } from '../components/ui';
 
 /** Signing in to the Polaris that serves the page, with a user made by `user:create`. */
 export function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
@@ -27,7 +28,9 @@ export function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
         <div className="flex h-full items-center justify-center p-6">
             <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-hairline bg-surface p-6">
                 <div>
-                    <h1 className="text-lg font-semibold">Wident Polaris</h1>
+                    <h1 className="text-lg">
+                        <Brand size={30} />
+                    </h1>
                     <p className="text-ink-2">Sign in to see every application's queues.</p>
                 </div>
                 <label className="block space-y-1">

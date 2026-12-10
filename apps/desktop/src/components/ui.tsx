@@ -291,3 +291,13 @@ export function WorkerBadge({ state }: { state: WorkerState }) {
 export function AppFilter({ value, onChange, apps }: { value: string; onChange: (value: string) => void; apps: string[] }) {
     return <Select label="Application" value={value} onChange={onChange} options={[['', 'All applications'], ...apps.map((name): [string, string] => [name, name])]} />;
 }
+
+/** The Polaris star and the product's name. */
+export function Brand({ size = 22, className = '' }: { size?: number; className?: string }) {
+    return (
+        <span className={`inline-flex items-center gap-2 font-semibold ${className}`}>
+            <img src="/polaris.svg" width={size} height={size} alt="" className="shrink-0 rounded-[22%]" />
+            Wident Polaris
+        </span>
+    );
+}

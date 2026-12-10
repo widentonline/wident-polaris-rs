@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { account, api, inDesktop, message, servers as serverStore, type Server } from './api/client';
 import { SIGNED_OUT } from './api/transport';
 import type { Me } from './api/types/Me';
-import { ErrorNote, Spinner } from './components/ui';
+import { Brand, ErrorNote, Spinner } from './components/ui';
 import { NavigationContext, ONE_APP, type Focus, type Navigation, type Screen } from './lib/navigation';
 import { usePoll } from './lib/usePoll';
 import { Batches } from './screens/Batches';
@@ -116,8 +116,8 @@ function DesktopApp() {
         return (
             <div className="flex h-full">
                 <nav className="flex w-56 shrink-0 flex-col border-r border-hairline bg-surface">
-                    <div data-tauri-drag-region className="px-4 pt-5 pb-3 text-[15px] font-semibold">
-                        Wident Polaris
+                    <div data-tauri-drag-region className="px-4 pt-5 pb-3 text-[15px]">
+                        <Brand />
                     </div>
                     <div className="flex-1" />
                     <div className="border-t border-hairline p-2">{serversButton}</div>
@@ -199,7 +199,7 @@ function Shell({ server, header, footer }: { server: string | null; header?: Rea
         <div className="flex h-full">
             <nav className="flex w-56 shrink-0 flex-col border-r border-hairline bg-surface">
                 <div data-tauri-drag-region className="px-4 pt-5 pb-3">
-                    <div className="text-[15px] font-semibold">Wident Polaris</div>
+                    <Brand className="text-[15px]" />
                     {header}
                     <select
                         aria-label="Application"
