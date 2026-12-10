@@ -49,8 +49,19 @@ export function usePoll<T>(load: () => Promise<T>, deps: unknown[], every: numbe
         const timer = window.setInterval(() => {
             if (document.visibilityState === 'visible') reload();
         }, every);
+        // A window that was covered or minimised skipped its refreshes: catch up the moment it
+        // shows again, not at the next tick.
+        const shown = () => {
+            if (document.visibilityState === 'visible') reload();
+        };
+        document.addEventListener('visibilitychange', shown);
+        window.addEventListener('focus', shown);
 
-        return () => window.clearInterval(timer);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', shown);
+            window.removeEventListener('focus', shown);
+        };
     }, [reload, every]);
 
     return { data, error, loading, reload };
