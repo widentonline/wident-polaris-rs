@@ -1,6 +1,6 @@
 [package]
-name = "wident-horizon-desktop"
-description = "The wident-horizon desktop app: reads the queue dashboard API of one or more Laravel Rust applications."
+name = "wident-polaris-desktop"
+description = "The wident-polaris desktop app: reads the queue dashboard API of one or more Laravel Rust applications."
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
@@ -11,7 +11,7 @@ publish = false
 [workspace]
 
 [lib]
-name = "wident_horizon_desktop_lib"
+name = "wident_polaris_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

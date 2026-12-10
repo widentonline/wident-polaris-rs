@@ -17,7 +17,7 @@ import type { Worker } from './types/Worker';
 
 export { SignedOut, inDesktop };
 
-/** A saved Horizon, as the desktop app keeps it: its token stays in the system keychain. */
+/** A saved Polaris, as the desktop app keeps it: its token stays in the system keychain. */
 export type Server = { id: string; name: string; url: string };
 
 export type ServerInput = { id?: string; name: string; url: string; token?: string };
@@ -31,7 +31,7 @@ export const servers = {
     check: (url: string, token: string) => desktop<Fleet>('check_server', { url, token }),
 };
 
-/** Signing in to the Horizon that serves the page. */
+/** Signing in to the Polaris that serves the page. */
 export const account = {
     me: () => web<Me>('GET', '/auth/me'),
     login: (email: string, password: string, remember: boolean) => web<Me>('POST', '/auth/login', [], { email, password, remember }),
@@ -39,8 +39,8 @@ export const account = {
 };
 
 /**
- * The calls Horizon's API answers. In the desktop app they go through its Rust side to the server
- * picked; in a browser, to the Horizon that served the page.
+ * The calls Polaris's API answers. In the desktop app they go through its Rust side to the server
+ * picked; in a browser, to the Polaris that served the page.
  */
 export function api(server: string | null) {
     const call = <T>(method: Method, path: string[], query: Query = {}) => {

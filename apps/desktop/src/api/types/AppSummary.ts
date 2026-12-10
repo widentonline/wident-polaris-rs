@@ -19,6 +19,6 @@ pending: number,
  */
 longest_wait_seconds: number | null, paused_queues: Array<string>, last_run_at: number | null, 
 /**
- * When Horizon last started its workers on new code.
+ * When Polaris last started its workers on new code.
  */
 deployed_at: number | null, workers: Array<Worker>, };

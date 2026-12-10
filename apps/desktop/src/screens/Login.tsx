@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { account, message } from '../api/client';
 import type { Me } from '../api/types/Me';
 
-/** Signing in to the Horizon that serves the page, with a user made by `user:create`. */
+/** Signing in to the Polaris that serves the page, with a user made by `user:create`. */
 export function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -27,7 +27,7 @@ export function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
         <div className="flex h-full items-center justify-center p-6">
             <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-hairline bg-surface p-6">
                 <div>
-                    <h1 className="text-lg font-semibold">Wident Horizon</h1>
+                    <h1 className="text-lg font-semibold">Wident Polaris</h1>
                     <p className="text-ink-2">Sign in to see every application's queues.</p>
                 </div>
                 <label className="block space-y-1">
@@ -70,7 +70,7 @@ export function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
                     <LogIn size={15} /> {busy ? 'Signing in…' : 'Sign in'}
                 </button>
                 <p className="text-[12px] text-ink-2">
-                    No account? On the server, run <code>wident-horizon user:create you@example.com</code>.
+                    No account? On the server, run <code>wident-polaris user:create you@example.com</code>.
                 </p>
             </form>
         </div>

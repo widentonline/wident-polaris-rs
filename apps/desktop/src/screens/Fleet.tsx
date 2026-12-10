@@ -6,7 +6,7 @@ import { useNavigation, type Screen } from '../lib/navigation';
 import type { Loaded } from '../lib/usePoll';
 
 /**
- * Every application Horizon manages at a glance: first the ones that need a look. With `pick`,
+ * Every application Polaris manages at a glance: first the ones that need a look. With `pick`,
  * the user came from a screen that shows one application, and a click opens it there.
  */
 export function FleetScreen({ fleet, pick }: { fleet: Loaded<Fleet>; pick?: Screen }) {
@@ -23,7 +23,7 @@ export function FleetScreen({ fleet, pick }: { fleet: Loaded<Fleet>; pick?: Scre
                 !error && <Spinner />
             ) : data.apps.length === 0 ? (
                 <Card>
-                    <Empty>Horizon manages no application yet: list them in horizon.toml and restart it.</Empty>
+                    <Empty>Polaris manages no application yet: list them in polaris.toml and restart it.</Empty>
                 </Card>
             ) : (
                 <>

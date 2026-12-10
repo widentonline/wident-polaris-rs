@@ -53,7 +53,7 @@ pub async fn send(
     let url = address(base, segments, query)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent(concat!("wident-horizon-desktop/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("wident-polaris-desktop/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|error| AppError::Network(error.to_string()))?;
     let request = match method {
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn builds_the_address_under_the_api_with_each_segment_encoded() {
         let url = address(
-            "https://example.com/horizon/api",
+            "https://example.com/polaris/api",
             &segments(&["queues", "redis", "mail/urgent", "history"]),
             &[
                 ("hours".to_owned(), "24".to_owned()),
@@ -106,18 +106,18 @@ mod tests {
 
         assert_eq!(
             url.as_str(),
-            "https://example.com/horizon/api/queues/redis/mail%2Furgent/history?hours=24"
+            "https://example.com/polaris/api/queues/redis/mail%2Furgent/history?hours=24"
         );
     }
 
     #[test]
     fn refuses_a_path_that_would_leave_the_api() {
         assert!(matches!(
-            address("https://example.com/horizon/api", &segments(&[".."]), &[]),
+            address("https://example.com/polaris/api", &segments(&[".."]), &[]),
             Err(AppError::BadPath)
         ));
         assert!(matches!(
-            address("https://example.com/horizon/api", &[], &[]),
+            address("https://example.com/polaris/api", &[], &[]),
             Err(AppError::BadPath)
         ));
     }

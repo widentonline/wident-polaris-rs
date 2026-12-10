@@ -27,14 +27,14 @@ const NAV: { screen: Screen; label: string; icon: ReactNode }[] = [
     { screen: 'batches', label: 'Batches', icon: <Package size={16} /> },
 ];
 
-const LAST_SERVER = 'horizon.last-server';
-const LAST_APP = 'horizon.last-app';
+const LAST_SERVER = 'polaris.last-server';
+const LAST_APP = 'polaris.last-app';
 
 export function App() {
     return inDesktop ? <DesktopApp /> : <WebApp />;
 }
 
-/** In a browser: the Horizon that served the page, once signed in. */
+/** In a browser: the Polaris that served the page, once signed in. */
 function WebApp() {
     const [me, setMe] = useState<Me | null>();
 
@@ -75,7 +75,7 @@ function WebApp() {
     );
 }
 
-/** In the desktop app: any of the Horizons saved in it. */
+/** In the desktop app: any of the Polaris instances saved in it. */
 function DesktopApp() {
     const [list, setList] = useState<Server[]>();
     const [error, setError] = useState<string>();
@@ -117,7 +117,7 @@ function DesktopApp() {
             <div className="flex h-full">
                 <nav className="flex w-56 shrink-0 flex-col border-r border-hairline bg-surface">
                     <div data-tauri-drag-region className="px-4 pt-5 pb-3 text-[15px] font-semibold">
-                        Wident Horizon
+                        Wident Polaris
                     </div>
                     <div className="flex-1" />
                     <div className="border-t border-hairline p-2">{serversButton}</div>
@@ -161,7 +161,7 @@ function DesktopApp() {
     );
 }
 
-/** One Horizon's screens, with the application picker. */
+/** One Polaris's screens, with the application picker. */
 function Shell({ server, header, footer }: { server: string | null; header?: ReactNode; footer: ReactNode }) {
     const client = useMemo(() => api(server), [server]);
     const fleet = usePoll(() => client.fleet(), [client], 30_000);
@@ -199,7 +199,7 @@ function Shell({ server, header, footer }: { server: string | null; header?: Rea
         <div className="flex h-full">
             <nav className="flex w-56 shrink-0 flex-col border-r border-hairline bg-surface">
                 <div data-tauri-drag-region className="px-4 pt-5 pb-3">
-                    <div className="text-[15px] font-semibold">Wident Horizon</div>
+                    <div className="text-[15px] font-semibold">Wident Polaris</div>
                     {header}
                     <select
                         aria-label="Application"

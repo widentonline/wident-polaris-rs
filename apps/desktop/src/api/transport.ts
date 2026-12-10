@@ -4,7 +4,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 export const inDesktop = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** The event a call sends when the server says nobody is signed in. */
-export const SIGNED_OUT = 'horizon:signed-out';
+export const SIGNED_OUT = 'polaris:signed-out';
 
 /** A call the server refused because nobody is signed in. */
 export class SignedOut extends Error {
@@ -23,8 +23,8 @@ function cookie(name: string): string | undefined {
 }
 
 /**
- * In a browser, the dashboard is served by Horizon itself, so every call goes to the same origin
- * with the session cookie. `npm run dev` proxies the same paths to a Horizon (see vite.config.ts).
+ * In a browser, the dashboard is served by Polaris itself, so every call goes to the same origin
+ * with the session cookie. `npm run dev` proxies the same paths to a Polaris (see vite.config.ts).
  */
 export async function web<T>(method: Method, path: string, query: [string, string][] = [], body?: unknown): Promise<T> {
     const search = new URLSearchParams(query).toString();
@@ -47,7 +47,7 @@ export async function web<T>(method: Method, path: string, query: [string, strin
     }
     if (response.status === 422) throw answer?.errors ? Object.values(answer.errors).flat().join(' ') : 'Those details are not right.';
     if (response.status === 429) throw 'Too many tries: wait a minute.';
-    if (!response.ok) throw `Horizon answered ${response.status}: ${answer?.message ?? response.statusText}`;
+    if (!response.ok) throw `Polaris answered ${response.status}: ${answer?.message ?? response.statusText}`;
 
     return answer as T;
 }

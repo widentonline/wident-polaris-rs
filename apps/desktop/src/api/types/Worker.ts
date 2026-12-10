@@ -6,7 +6,7 @@ import type { WorkerState } from "./WorkerState";
  */
 export type Worker = { 
 /**
- * Stable within Horizon's run, such as `wident-online:default:1`.
+ * Stable within Polaris's run, such as `wident-online:default:1`.
  */
 id: string, 
 /**
@@ -26,7 +26,7 @@ concurrency: number, state: WorkerState, pid: number | null,
  */
 started_at: number | null, 
 /**
- * How many times it exited on its own since Horizon started.
+ * How many times it exited on its own since Polaris started.
  */
 crashes: number, 
 /**

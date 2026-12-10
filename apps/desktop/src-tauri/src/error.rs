@@ -9,9 +9,9 @@ pub enum AppError {
     BadAddress,
     #[error("The API path is not one the app asks for.")]
     BadPath,
-    #[error("The server refused the token. Check it against HORIZON_TOKEN on the server.")]
+    #[error("The server refused the token. Check it against POLARIS_TOKEN on the server.")]
     Unauthorized,
-    #[error("There is no Horizon API at this address, or HORIZON_TOKEN is not set on the server.")]
+    #[error("There is no Polaris API at this address, or POLARIS_TOKEN is not set on the server.")]
     NotFound,
     #[error("The server is busy answering this app: wait a minute.")]
     TooManyRequests,

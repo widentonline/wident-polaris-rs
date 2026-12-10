@@ -1,0 +1,41 @@
+# The applications one Polaris manages. Paths are relative to this file's folder.
+#
+# Each application runs its own binary with its own `.env`: Polaris gives its processes only
+# PATH, HOME, LANG and TZ of its own environment, plus POLARIS_URL, POLARIS_APP and
+# POLARIS_APP_TOKEN for the connector, plus the `env` below.
+
+[apps.shop]
+dir = "/srv/shop/current"
+binary = "shop"
+# What the shop's connector signs with: at least 16 characters, or `token_env = "SHOP_TOKEN"`.
+token_env = "SHOP_POLARIS_TOKEN"
+# Queues to watch besides those the workers below work, as `connection:queue`.
+queues = ["redis:reports"]
+
+[apps.shop.env]
+RUST_LOG = "info"
+
+[[apps.shop.workers]]
+name = "mail"
+queues = ["mail"]
+concurrency = 8
+
+[[apps.shop.workers]]
+name = "main"
+connection = "redis"
+queues = ["default", "images"]
+concurrency = 4
+# Polaris adds a process, up to max_processes, while the oldest job waits this long.
+processes = 1
+max_processes = 4
+scale_after_wait = 30
+# A worker restarts after this many jobs or seconds, and gets this long to finish on a stop.
+max_jobs = 1000
+max_time = 3600
+stop_timeout = 300
+
+# An application with no `workers` gets one worker on its default queue.
+[apps.blog]
+dir = "/srv/blog/current"
+binary = "blog"
+token_env = "BLOG_POLARIS_TOKEN"

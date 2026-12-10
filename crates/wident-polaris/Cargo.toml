@@ -1,0 +1,39 @@
+[package]
+name = "wident-polaris"
+description = "One Polaris for every Laravel Rust application on a server: runs their queue workers, restarts them on deploy, and serves a dashboard with search across all of them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "wident_polaris"
+
+[[bin]]
+name = "wident-polaris"
+path = "src/main.rs"
+
+[features]
+default = ["sqlite", "mysql", "postgres"]
+sqlite = ["laravel-rust/database-sqlite"]
+mysql = ["laravel-rust/database-mysql"]
+postgres = ["laravel-rust/database-postgres"]
+
+[dependencies]
+laravel-rust = { version = "0.3", default-features = false, features = ["database"] }
+wident-polaris-api = { path = "../wident-polaris-api" }
+async-trait = "0.1"
+futures = "0.3"
+nix = { version = "0.30", features = ["signal"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+subtle = "2"
+tokio = { version = "1", features = ["process", "io-util", "time", "signal"] }
+toml = "0.9"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }

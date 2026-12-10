@@ -270,7 +270,7 @@ export function HealthBadge({ health }: { health: Health }) {
     );
 }
 
-/** What Horizon is doing with a worker, as icon and word. */
+/** What Polaris is doing with a worker, as icon and word. */
 export function WorkerBadge({ state }: { state: WorkerState }) {
     const looks = {
         running: { icon: <CheckCircle2 size={13} className="text-good" />, label: 'Running' },

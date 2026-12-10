@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 
-const KEYCHAIN_SERVICE: &str = "online.wident.horizon";
+const KEYCHAIN_SERVICE: &str = "online.wident.polaris";
 
 /// A server as the window sees it: no token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     pub id: String,
     pub name: String,
-    /// Where the Horizon answers, such as `http://10.0.0.5:8090`.
+    /// Where the Polaris answers, such as `http://10.0.0.5:8090`.
     pub url: String,
 }
 
@@ -127,12 +127,12 @@ mod tests {
     #[test]
     fn keeps_an_address_without_its_trailing_slash_query_or_fragment() {
         assert_eq!(
-            normalize_url(" https://example.com/horizon/api/?x=1#y ").unwrap(),
-            "https://example.com/horizon/api"
+            normalize_url(" https://example.com/polaris/api/?x=1#y ").unwrap(),
+            "https://example.com/polaris/api"
         );
         assert_eq!(
-            normalize_url("http://localhost:8000/horizon/api").unwrap(),
-            "http://localhost:8000/horizon/api"
+            normalize_url("http://localhost:8000/polaris/api").unwrap(),
+            "http://localhost:8000/polaris/api"
         );
         assert!(normalize_url("ftp://example.com").is_err());
         assert!(normalize_url("example.com").is_err());
@@ -140,12 +140,12 @@ mod tests {
 
     #[test]
     fn saves_replaces_and_deletes_servers_in_its_file() {
-        let folder = std::env::temp_dir().join(format!("horizon-servers-{}", uuid::Uuid::new_v4()));
+        let folder = std::env::temp_dir().join(format!("polaris-servers-{}", uuid::Uuid::new_v4()));
         let servers = Servers::new(&folder);
         let server = |id: &str, name: &str| Server {
             id: id.to_owned(),
             name: name.to_owned(),
-            url: "https://example.com/horizon/api".to_owned(),
+            url: "https://example.com/polaris/api".to_owned(),
         };
 
         assert!(servers.all().unwrap().is_empty());

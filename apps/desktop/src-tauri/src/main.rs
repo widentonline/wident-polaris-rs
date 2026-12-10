@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    wident_horizon_desktop_lib::run();
+    wident_polaris_desktop_lib::run();
 }

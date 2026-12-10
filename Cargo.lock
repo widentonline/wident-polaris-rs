@@ -4218,7 +4218,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wident-horizon"
+name = "wident-polaris"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -4232,11 +4232,11 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "wident-horizon-api",
+ "wident-polaris-api",
 ]
 
 [[package]]
-name = "wident-horizon-api"
+name = "wident-polaris-api"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -4245,7 +4245,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wident-horizon-connector"
+name = "wident-polaris-connector"
 version = "0.1.0"
 dependencies = [
  "laravel-rust",
@@ -4253,7 +4253,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
- "wident-horizon-api",
+ "wident-polaris-api",
 ]
 
 [[package]]

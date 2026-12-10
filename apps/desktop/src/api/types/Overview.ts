@@ -7,7 +7,7 @@ import type { Worker } from "./Worker";
  */
 export type Overview = { app: string, 
 /**
- * When Horizon answered.
+ * When Polaris answered.
  */
 now: number, 
 /**

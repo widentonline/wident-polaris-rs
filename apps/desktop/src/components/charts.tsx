@@ -328,7 +328,7 @@ export function QueueHistoryChart({ points }: { points: QueuePoint[] }) {
                 )}
                 {width > 0 && points.length <= 1 && (
                     <div className="py-10 text-center text-ink-2">
-                        No history yet: the schedule takes one snapshot a minute, with <code>horizon:snapshot</code>.
+                        No history yet: the schedule takes one snapshot a minute, with <code>polaris:snapshot</code>.
                     </div>
                 )}
                 {active && (

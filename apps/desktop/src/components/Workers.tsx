@@ -21,7 +21,7 @@ export function Workers({ workers, now, onRestart, busy }: { workers: Worker[]; 
             }
         >
             {workers.length === 0 ? (
-                <Empty>Horizon runs no worker for this application. Is HORIZON_SUPERVISE off?</Empty>
+                <Empty>Polaris runs no worker for this application. Is POLARIS_SUPERVISE off?</Empty>
             ) : (
                 <table className="w-full">
                     <thead className="border-b border-hairline">

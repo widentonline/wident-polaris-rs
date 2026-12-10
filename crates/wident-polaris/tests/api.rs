@@ -1,0 +1,356 @@
+//! What the connectors send, and what the dashboard's API answers.
+
+mod common;
+
+use common::{BLOG_TOKEN, SHOP_TOKEN};
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use wident_polaris::api::connector::{APP_HEADER, DEPLOYED_PATH, EVENTS_PATH};
+use wident_polaris::api::{self, Health, Outcome, Page, WorkerState};
+use wident_polaris::models::JobRun;
+use wident_polaris::probes::Probes;
+use wident_polaris::supervisor::Supervisor;
+
+fn read<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+fn event(job_id: &str, name: &str, outcome: &str, duration: Option<u64>, error: Option<&str>) -> Value {
+    json!({
+        "job_id": job_id, "name": name, "connection": "database", "queue": "default", "attempt": 1,
+        "outcome": outcome, "duration_ms": duration, "error": error, "finished_at": laravel::now().timestamp().as_second(),
+    })
+}
+
+async fn send(app: &Application, name: &str, token: &str, events: Vec<Value>) -> TestResponse {
+    app.post(EVENTS_PATH)
+        .token(token)
+        .header(APP_HEADER, name)
+        .json(json!({ "events": events }))
+        .await
+}
+
+#[laravel::test(app = common::create)]
+async fn keeps_the_attempts_a_connector_sends_and_folds_a_late_failure_in(app: Application) -> laravel::Result<()> {
+    send(
+        &app,
+        "shop",
+        SHOP_TOKEN,
+        vec![
+            event("a", "SendReceipt", "succeeded", Some(12), None),
+            event("b", "ChargeCard", "failed", None, Some("declined")),
+        ],
+    )
+    .await
+    .assert_ok();
+    send(
+        &app,
+        "shop",
+        SHOP_TOKEN,
+        vec![event("b", "ChargeCard", "succeeded", Some(40), None)],
+    )
+    .await
+    .assert_ok();
+
+    let runs = JobRun::query().order_by(JobRun::job_id).get().await?;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        (runs[0].app.as_str(), runs[0].outcome.as_str(), runs[0].duration_ms),
+        ("shop", "succeeded", 12)
+    );
+    assert_eq!(runs[1].outcome, Outcome::Failed.as_str(), "a failure wins");
+    assert_eq!(runs[1].duration_ms, 40, "a measured duration wins");
+    assert_eq!(runs[1].error.as_deref(), Some("declined"));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn takes_events_only_signed_with_the_applications_own_token(app: Application) {
+    send(&app, "shop", "wrong-token-0123456789", vec![])
+        .await
+        .assert_status(401);
+    send(&app, "shop", BLOG_TOKEN, vec![]).await.assert_status(401);
+    send(&app, "nobody", SHOP_TOKEN, vec![]).await.assert_status(401);
+    send(&app, "shop", "", vec![]).await.assert_status(401);
+}
+
+#[laravel::test(app = common::create)]
+async fn the_api_wants_a_token_or_a_signed_in_user(app: Application) {
+    app.get("/api/fleet").await.assert_status(401);
+    app.get("/api/fleet").token("pls_not-a-token").await.assert_status(401);
+
+    let token = common::token(&app).await;
+    app.get("/api/fleet").token(&token).await.assert_ok();
+}
+
+#[laravel::test(app = common::create)]
+async fn shows_every_application_with_its_health(app: Application) {
+    let token = common::token(&app).await;
+    common::probe_all(&app).await;
+    send(
+        &app,
+        "shop",
+        SHOP_TOKEN,
+        vec![event("a", "SendReceipt", "succeeded", Some(5), None)],
+    )
+    .await
+    .assert_ok();
+
+    let fleet: api::Fleet = read(app.get("/api/fleet").token(&token).await.assert_ok().json());
+
+    let shop = fleet.apps.iter().find(|app| app.name == "shop").unwrap();
+    assert_eq!(shop.health, Health::Healthy, "{:?}", shop.problems);
+    assert_eq!(
+        (shop.pending, shop.longest_wait_seconds, shop.processed_last_hour),
+        (3, Some(12), 1)
+    );
+    assert_eq!(shop.paused_queues, ["database:mail"]);
+
+    let blog = fleet.apps.iter().find(|app| app.name == "blog").unwrap();
+    assert_eq!(blog.health, Health::Down);
+    assert!(blog.problems[0].contains("connection refused"), "{:?}", blog.problems);
+
+    assert_eq!(fleet.throughput.iter().sum::<u64>(), 1);
+}
+
+#[laravel::test(app = common::create)]
+async fn shows_one_applications_queues_and_workers(app: Application) {
+    let token = common::token(&app).await;
+    common::probe_all(&app).await;
+
+    let overview: api::Overview = read(
+        app.get("/api/apps/shop/overview")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    let queues: Vec<(&str, bool)> = overview
+        .queues
+        .iter()
+        .map(|queue| (queue.queue.as_str(), queue.paused))
+        .collect();
+    assert_eq!(queues, [("default", false), ("mail", true)]);
+
+    app.get("/api/apps/nobody/overview")
+        .token(&token)
+        .await
+        .assert_status(404);
+}
+
+#[laravel::test(app = common::create)]
+async fn searches_jobs_across_the_applications(app: Application) {
+    let token = common::token(&app).await;
+    send(
+        &app,
+        "shop",
+        SHOP_TOKEN,
+        vec![
+            event("a", "App\\Jobs\\SendReceipt", "succeeded", Some(5), None),
+            event("b", "App\\Jobs\\ChargeCard", "failed", Some(9), Some("card declined")),
+        ],
+    )
+    .await
+    .assert_ok();
+    send(
+        &app,
+        "blog",
+        BLOG_TOKEN,
+        vec![event("c", "App\\Jobs\\ChargeCard", "succeeded", Some(7), None)],
+    )
+    .await
+    .assert_ok();
+
+    let names = |page: Page<api::JobRun>| -> Vec<(String, String)> {
+        page.data.into_iter().map(|run| (run.app, run.job_id)).collect()
+    };
+
+    let page = read(
+        app.get("/api/jobs?search=ChargeCard")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    let mut found = names(page);
+    found.sort();
+    assert_eq!(
+        found,
+        [("blog".to_owned(), "c".to_owned()), ("shop".to_owned(), "b".to_owned())]
+    );
+
+    let page = read(
+        app.get("/api/jobs?search=declined&app=shop")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert_eq!(names(page), [("shop".to_owned(), "b".to_owned())]);
+
+    let page = read(
+        app.get("/api/jobs?outcome=errors")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert_eq!(names(page), [("shop".to_owned(), "b".to_owned())]);
+
+    let metrics: Vec<api::JobMetric> = read(
+        app.get("/api/jobs/metrics?search=Charge")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert_eq!(metrics.len(), 2, "one row per application and job");
+}
+
+#[laravel::test(app = common::create)]
+async fn copies_the_failed_jobs_and_retries_one_through_the_application(app: Application) {
+    let token = common::token(&app).await;
+    common::sync_all(&app).await;
+
+    let page: Page<api::FailedJob> = read(
+        app.get("/api/failed?search=declined")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert_eq!(page.data.len(), 1);
+    let failed = &page.data[0];
+    assert_eq!(
+        (failed.app.as_str(), failed.id, failed.name.as_str()),
+        ("shop", 7, "App\\Jobs\\ChargeCard")
+    );
+    assert_eq!(failed.message, "The card was declined.");
+
+    let detail: api::FailedJobDetail = read(
+        app.get("/api/apps/shop/failed/7")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert!(detail.error.contains("at line 3"));
+
+    app.post("/api/apps/shop/failed/7/retry")
+        .token(&token)
+        .await
+        .assert_ok();
+    assert!(common::ran("shop", &["queue:retry", "job-7"]));
+
+    app.delete("/api/apps/shop/failed/7").token(&token).await.assert_ok();
+    assert!(common::ran("shop", &["queue:forget", "job-7"]));
+
+    app.post("/api/apps/blog/failed/7/retry")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    let batches: Page<api::Batch> = read(
+        app.get("/api/batches?search=Import")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert_eq!(batches.data.len(), 1);
+}
+
+#[laravel::test(app = common::create)]
+async fn pauses_only_a_queue_the_application_has(app: Application) {
+    let token = common::token(&app).await;
+    common::probe_all(&app).await;
+
+    app.post("/api/apps/shop/queues/database/default/pause")
+        .token(&token)
+        .await
+        .assert_ok();
+    assert!(common::ran("shop", &["queue:pause", "database:default"]));
+
+    app.post("/api/apps/shop/queues/database/nothing/pause")
+        .token(&token)
+        .await
+        .assert_status(404);
+}
+
+#[laravel::test(app = common::create)]
+async fn signs_in_with_a_password_from_user_create(app: Application) {
+    let output = app.command("user:create ada@example.com --name=Ada").await;
+    output.assert_successful();
+    let password = output
+        .output()
+        .lines()
+        .find_map(|line| line.strip_prefix("Password: "))
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    app.post("/auth/login")
+        .json(json!({ "email": "ada@example.com", "password": "wrong" }))
+        .await
+        .assert_status(422);
+
+    let signed_in = app
+        .post("/auth/login")
+        .json(json!({ "email": "ada@example.com", "password": password }))
+        .await;
+    signed_in.assert_ok();
+    let me: api::Me = read(signed_in.json());
+    assert_eq!(me.name, "Ada");
+
+    app.get("/api/fleet").with_cookies_from(&signed_in).await.assert_ok();
+    app.get("/auth/me").with_cookies_from(&signed_in).await.assert_ok();
+
+    // A signed-in browser's write must come from the dashboard's own pages.
+    app.post("/api/apps/shop/restart")
+        .with_cookies_from(&signed_in)
+        .header("Sec-Fetch-Site", "cross-site")
+        .await
+        .assert_status(403);
+    app.post("/api/apps/shop/restart")
+        .with_cookies_from(&signed_in)
+        .await
+        .assert_ok();
+
+    let signed_out = app.post("/auth/logout").with_cookies_from(&signed_in).await;
+    signed_out.assert_ok();
+    app.get("/auth/me")
+        .with_cookies_from(&signed_out)
+        .await
+        .assert_status(401);
+}
+
+#[laravel::test(app = common::create)]
+async fn a_deploy_restarts_the_applications_workers(app: Application) {
+    let token = common::token(&app).await;
+
+    app.post(DEPLOYED_PATH)
+        .token(SHOP_TOKEN)
+        .header(APP_HEADER, "shop")
+        .await
+        .assert_ok();
+    app.post(DEPLOYED_PATH)
+        .token(SHOP_TOKEN)
+        .header(APP_HEADER, "blog")
+        .await
+        .assert_status(401);
+
+    let supervisor = app.resolve::<Supervisor>().await;
+    let probes = app.resolve::<Probes>().await;
+    supervisor.tick(&*probes);
+
+    assert!(supervisor.deployed_at("shop").is_some());
+    assert!(supervisor.deployed_at("blog").is_none());
+
+    let workers: Vec<api::Worker> = read(app.get("/api/apps/shop/workers").token(&token).await.assert_ok().json());
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0].state, WorkerState::Backoff, "the binary is not there");
+    assert!(workers[0].last_exit.as_deref().unwrap().contains("could not start"));
+}

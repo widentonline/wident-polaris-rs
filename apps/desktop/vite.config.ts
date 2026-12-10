@@ -6,10 +6,10 @@ import { defineConfig, loadEnv } from 'vite';
 // moves to another port.
 //
 // Opened in a browser, `npm run dev` is the web dashboard: it sends `/api` and `/auth` to the
-// Horizon that HORIZON_PREVIEW_URL names, a local one by default, and signs in there.
+// Polaris that POLARIS_PREVIEW_URL names, a local one by default, and signs in there.
 export default defineConfig(({ mode }) => {
-    const env = { ...loadEnv(mode, process.cwd(), 'HORIZON_'), ...process.env };
-    const target = env.HORIZON_PREVIEW_URL ?? 'http://127.0.0.1:8090';
+    const env = { ...loadEnv(mode, process.cwd(), 'POLARIS_'), ...process.env };
+    const target = env.POLARIS_PREVIEW_URL ?? 'http://127.0.0.1:8090';
 
     return {
         plugins: [react(), tailwindcss()],

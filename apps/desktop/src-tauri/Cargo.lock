@@ -4177,7 +4177,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wident-horizon-desktop"
+name = "wident-polaris-desktop"
 version = "0.1.0"
 dependencies = [
  "keyring",

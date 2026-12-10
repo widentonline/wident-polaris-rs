@@ -47,7 +47,7 @@ export function Servers({ list, onChange, onOpen }: { list: Server[]; onChange: 
     const save = () => {
         if (!draft) return;
         if (!draft.name.trim()) return setError('Give the server a name.');
-        if (!draft.id && !draft.token.trim()) return setError('Paste a token from `wident-horizon token:create`.');
+        if (!draft.id && !draft.token.trim()) return setError('Paste a token from `wident-polaris token:create`.');
         setBusy(true);
         servers
             .save({ id: draft.id, name: draft.name, url: draft.url, token: draft.token || undefined })
@@ -120,14 +120,14 @@ export function Servers({ list, onChange, onOpen }: { list: Server[]; onChange: 
                             value={draft.url}
                             onChange={(event) => setDraft({ ...draft, url: event.target.value })}
                             placeholder="http://10.0.0.5:8090"
-                            hint="Where Horizon answers on the server, as its dashboard opens in a browser."
+                            hint="Where Polaris answers on the server, as its dashboard opens in a browser."
                         />
                         <Input
                             label="Token"
                             type="password"
                             value={draft.token}
                             onChange={(event) => setDraft({ ...draft, token: event.target.value })}
-                            placeholder={draft.id ? 'Leave empty to keep the saved token' : 'From wident-horizon token:create'}
+                            placeholder={draft.id ? 'Leave empty to keep the saved token' : 'From wident-polaris token:create'}
                             hint="Kept in the system keychain, never in a file."
                         />
                         <ErrorNote error={error} />
