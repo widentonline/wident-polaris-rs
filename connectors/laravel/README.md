@@ -1,35 +1,165 @@
-# wident/polaris-connector
+# Wident Polaris for Laravel
 
-Connects a Laravel application on PHP to a [Wident Polaris](../../README.md) server. Polaris runs
-the application's queue workers, restarts them on deploy, and shows its jobs next to every other
-application of the server, Rust or PHP.
+Connects a Laravel application to a Wident Polaris server, which runs its queue workers and shows its jobs next to every other application on the server, PHP or Rust.
 
-```sh
+<p align="center">
+  <a href="https://webdirect.dev"><img src="art/webdirect.png" alt="WebDirect" height="72"></a>
+  &nbsp;&nbsp;
+  <a href="https://teninvent.ro"><img src="art/teninvent.png" alt="TEN INVENT" height="72"></a>
+</p>
+
+<p align="center">
+  Created by <a href="https://webdirect.dev">WebDirect</a> and <a href="https://teninvent.ro">TEN INVENT</a>.<br>
+  Contact <a href="mailto:office@webdirect.dev">office@webdirect.dev</a>
+  · <a href="mailto:office@teninvent.ro">office@teninvent.ro</a>
+</p>
+
+> **This repository is a read-only copy** of `connectors/laravel` in
+> [wident-polaris-rs](https://github.com/widentonline/wident-polaris-rs), pushed there on every
+> commit to `main` and every `v*` tag. Send changes, issues and pull requests to that repository:
+> a commit made here is overwritten by the next push.
+
+Polaris takes the place of a Horizon installed in every application. The application keeps its
+own workers, database and queues; this package is all it installs. It registers the application
+with Polaris on each deploy, sends Polaris every job attempt, and answers Polaris's questions
+about its queues. It adds no tables, no dashboard route and no gate.
+
+## Stack
+
+| Part      | Version                                       |
+| --------- | --------------------------------------------- |
+| PHP       | 8.2 or later                                  |
+| Laravel   | 11, 12 or 13                                  |
+| Queues    | any driver: `database`, `redis`, `sqs`, ...   |
+| Polaris   | the server in wident-polaris-rs               |
+
+## Installing
+
+```json
+"repositories": [
+    { "type": "vcs", "url": "https://github.com/widentonline/wident-polaris-laravel" }
+]
+```
+
+```bash
 composer require wident/polaris-connector
 ```
 
-```env
+The package registers itself. While the repository is private, Composer needs a GitHub token that
+can read it: `composer config --global github-oauth.github.com <token>`.
+
+Then the `.env`, the same on every application of a server but for the name:
+
+```dotenv
 POLARIS_URL=http://10.0.0.5:8090
 POLARIS_KEY=the key Polaris's .env holds
 POLARIS_APP=shop                 # APP_NAME as a slug when unset
 ```
 
-Describe the workers in `polaris.toml` at the application's root (see `polaris.example.toml` at the
-repository's root), and end the deploy script with:
+`POLARIS_ENABLED=false` turns it off, and `POLARIS_BUFFER_LIMIT` (5000) caps how many attempts it
+holds in memory while Polaris cannot be reached. A job never fails because Polaris is down: the
+attempts wait and go out once Polaris answers.
 
-```sh
-php artisan polaris:deployed
+## The workers: `polaris.toml`
+
+What `config/horizon.php` was, at the root of the application, in its repository:
+
+```toml
+[[workers]]
+name = "mail"
+queues = ["mail"]
+processes = 1
+max_processes = 4        # more while the oldest job waits past scale_after_wait
+scale_after_wait = 30    # seconds
+memory = 512             # megabytes: past it, the worker is replaced once its job is done
+timeout = 60
+tries = 3
+
+[[workers]]
+name = "default"
+queues = ["high", "default"]
+processes = 2
 ```
 
-| Command | What it does |
-| --- | --- |
-| `polaris:deployed` | Registers the application with Polaris, which restarts its workers on the new code. |
-| `polaris:leave` | Takes the application off Polaris; the next deploy brings it back. |
-| `polaris:probe` | Prints the queues' sizes and paused state as JSON, for Polaris. |
-| `polaris:sync` | Prints the failed jobs and recent batches as JSON, for Polaris. |
+Polaris runs each pool as `php artisan queue:work`, with the PHP binary that ran
+`polaris:deployed`, in the application's folder. Without the file the application gets one worker
+on its default queue. Every setting and its default is in
+[`polaris.example.toml`](https://github.com/widentonline/wident-polaris-rs/blob/main/polaris.example.toml).
 
-`php artisan vendor:publish --tag=polaris-config` copies `config/polaris.php` into the application.
+**A PHP worker runs one job at a time**, so a pool grows with `processes` and `max_processes`.
+`concurrency` above 1 belongs to Laravel Rust and is refused at deploy rather than ignored.
 
-```sh
+## Deployment
+
+One line, at the end of the deploy script, in place of `horizon:terminate`:
+
+```bash
+$FORGE_COMPOSER install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+$FORGE_PHP artisan optimize
+$FORGE_PHP artisan migrate --force
+
+# Registers the application on its first deploy, updates it on every later one,
+# and restarts its workers on the new code and the new polaris.toml. A refusal
+# exits non-zero, so the deploy is reported as failed rather than looking
+# finished while the old workers go on running.
+$FORGE_PHP artisan polaris:deployed
+```
+
+It goes after `migrate`: Polaris restarts the workers the moment it hears from it, and a worker
+started before the migrations would run the new code against the old schema.
+
+**Remove Horizon when this goes in.** Turn off Forge's _Restarting Laravel Horizon workers_ phase
+and delete the Horizon daemon. Polaris owns the workers now, and two supervisors reading one queue
+is twice the workers anyone planned for.
+
+**Pausing needs a shared cache.** Polaris pauses a queue with `queue:pause` and resumes it with
+`queue:resume`, both run in the application. The flag lives in the cache, so with the `array`
+store the command succeeds and no worker ever hears of it; `database` or `redis` work.
+
+## Commands
+
+| Command            | What it does                                                                     |
+| ------------------ | -------------------------------------------------------------------------------- |
+| `polaris:deployed` | Registers the application with Polaris, which restarts its workers on new code. |
+| `polaris:leave`    | Takes the application off Polaris; the next `polaris:deployed` brings it back.  |
+| `polaris:probe`    | Prints the queues' sizes and paused state as JSON. Polaris runs it.             |
+| `polaris:sync`     | Prints the failed jobs and recent batches as JSON. Polaris runs it.             |
+
+`php artisan vendor:publish --tag=polaris-config` copies `config/polaris.php` into the
+application, though every setting in it is read from the `.env`.
+
+## What it sends
+
+Each attempt of each job: its id, name, connection, queue, attempt number, outcome (succeeded,
+released, retrying or failed), duration and, when it failed, the error. Not the payload. Failed
+jobs stay in the application's own `failed_jobs` table; Polaris copies them, payload included,
+with `polaris:sync` once a minute, so retry and forget act on the application's table and not on a
+copy.
+
+The attempts are sent every two seconds while the worker runs, and once more as it stops, signed
+with `POLARIS_KEY` and named with `X-Polaris-App`.
+
+## Tests
+
+```bash
 composer install && vendor/bin/phpunit
 ```
+
+## Security
+
+A security problem does not go in an issue. Write to
+[security@wident.online](mailto:security@wident.online), or use the form at
+[wident.online/security](https://wident.online/security#reporting). The key and
+the policy are at
+[wident.online/.well-known/security.txt](https://wident.online/.well-known/security.txt).
+A reply comes within 72 hours, and the advisory is published once a patch
+exists.
+
+## Status
+
+v0.1.0. Tested on Laravel 13 with the `database` queue driver, against a running Polaris. Not on Packagist yet.
+
+## License
+
+MIT.

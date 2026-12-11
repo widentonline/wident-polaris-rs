@@ -1,24 +1,39 @@
-# wident-polaris-rs
+# Wident Polaris
 
-One Polaris for every Laravel application on a server, written in Rust or in PHP. It runs each
-application's queue workers, restarts them when they crash or when the application is deployed,
-adds workers while jobs wait, replaces workers that hold too much memory, and records every job
-attempt, so one dashboard shows and searches the queues of all of them.
+One queue supervisor and dashboard for every Laravel application on a server, whether it runs on **Laravel Rust** or on **PHP**.
+
+<p align="center">
+  <a href="https://webdirect.dev"><img src="docs/logos/webdirect.png" alt="WebDirect" height="72"></a>
+  &nbsp;&nbsp;
+  <a href="https://teninvent.ro"><img src="docs/logos/teninvent.png" alt="TEN INVENT" height="72"></a>
+</p>
+
+<p align="center">
+  Created by <a href="https://webdirect.dev">WebDirect</a> and <a href="https://teninvent.ro">TEN INVENT</a>.<br>
+  Contact <a href="mailto:office@webdirect.dev">office@webdirect.dev</a>
+  · <a href="mailto:office@teninvent.ro">office@teninvent.ro</a>
+</p>
+
+Polaris takes the place of a Horizon installed in every application. It runs each application's
+queue workers, restarts them when they crash or when the application is deployed, adds workers
+while jobs wait, replaces a worker that holds too much memory, and records every job attempt, so
+one dashboard shows and searches the queues of all of them.
 
 Each application keeps its own workers, database and queues. It installs only a small connector,
 which registers it with Polaris on each deploy, reports its job attempts, and answers Polaris's
 questions about its queues. It needs no Polaris tables, no dashboard route and no user of its own,
-and nothing on the server is edited when an application is added.
+and **nothing on the server is edited when an application is added.**
 
-| Crate or folder | What it is |
-| --- | --- |
-| `crates/wident-polaris` | The Polaris server: supervisor, API, web dashboard, its own database. |
-| `crates/wident-polaris-connector` | The connector a Laravel Rust application installs. |
-| `connectors/laravel` | The connector a Laravel PHP application installs: `wident/polaris-connector`. |
-| `crates/wident-polaris-api` | The JSON both sides share, exported to TypeScript. |
-| `apps/desktop` | The dashboard: React, served by Polaris in a browser, and a Tauri desktop app. |
+## Stack
 
-## How it works
+| Part        | What it is                                                                    |
+| ----------- | ----------------------------------------------------------------------------- |
+| Core        | `crates/wident-polaris`: Laravel Rust 0.3, its own database, one binary       |
+| Dashboard   | `apps/desktop`: React 19 + Vite, embedded in the core and served on login     |
+| Desktop app | `apps/desktop`: the same dashboard in Tauri 2, for several Polaris servers    |
+| Rust apps   | `crates/wident-polaris-connector`: a crate the application adds               |
+| PHP apps    | `connectors/laravel`: `wident/polaris-connector`, Laravel 11 or later         |
+| Protocol    | `crates/wident-polaris-api`: the JSON both sides share, exported to TypeScript |
 
 ```
                  ┌───────────────── Polaris (one per server) ─────────────────┐
@@ -30,67 +45,100 @@ desktop ──token──▶                                │  ▲            
                      shop (Rust): app queue:work      blog (PHP): php artisan queue:work
 ```
 
-- **Joining.** Each application keeps a `polaris.toml` in its repository, as a PHP application
-  keeps `config/horizon.php`. Its deploy script ends with `polaris:deployed`, which sends Polaris
-  the application's name, its folder, how to run its commands, and that file. The first deploy
-  adds the application; every later one updates it. Polaris keeps it in its own database, so it
-  knows every application again after a restart.
-- **Workers.** For each pool in `polaris.toml`, Polaris starts `queue:work` in the application's
-  folder: the application's binary for Rust, `php artisan` for PHP. A worker that exits is started
-  again, after a backoff when it crashed. A pool grows to `max_processes` while its oldest job
-  waits longer than `scale_after_wait`, and shrinks after two idle minutes. A worker past its
-  `memory` finishes its jobs and a fresh one takes its place.
-- **Deploys.** On `polaris:deployed`, Polaris sends `SIGTERM` to that application's workers, which
-  finish the jobs in hand and take no new one, and starts fresh ones on the new code and settings;
-  past `stop_timeout` it kills them. Other applications' workers are left alone. For Rust, a
-  changed binary triggers the same restart even without the command, so old code never stays in
-  memory.
-- **Data.** The connector sends each job attempt to Polaris every 2 seconds, and as the worker
-  stops. Polaris asks each application for its queue sizes and paused queues every 5 seconds
-  (`polaris:probe`) and copies its failed jobs and batches every minute (`polaris:sync`).
-- **Actions.** Retry, forget, pause and continue run the framework's own `queue:*` commands in the
-  application, so they act on its database and queues.
-- **Leaving.** **Remove from Polaris** on an application's dashboard, or `polaris:leave`, stops its
-  workers once their jobs are done. Its next deploy brings it back.
-- **Stopping.** On `SIGTERM` or Ctrl+C, Polaris stops every worker the same graceful way before
-  it exits.
+## How an application joins
+
+An application keeps a `polaris.toml` in its repository, the way a PHP application keeps
+`config/horizon.php`, and its deploy script ends with `polaris:deployed`. That command sends
+Polaris the application's name, its folder, how to run its commands, and the file. The first
+deploy adds the application; every later one updates it and restarts its workers on the new code.
+Polaris keeps what it was sent in its own database, so after a restart of its own it knows every
+application again and starts their workers without waiting for a deploy.
+
+That is the reason for the design. With Horizon, the shape of the worker pool lived in each
+application but the dashboard, its login and its tables did too. With a supervisor configured on
+the box, the dashboard lived in one place but the worker pool was a file somebody edited over SSH.
+Here the pool is a file in the application's repository, reviewed and deployed with its code, and
+the server is set up once.
 
 ## An application's `polaris.toml`
 
 At the root of the application, next to its `.env`. Without one, the application gets one worker
-on its default queue. `polaris.example.toml` lists every setting.
+on its default queue. Every setting, with its default, is in
+[`polaris.example.toml`](polaris.example.toml).
 
 ```toml
 [[workers]]
 name = "mail"
 queues = ["mail"]
 processes = 1
-max_processes = 4        # more while the oldest job waits past scale_after_wait seconds
-scale_after_wait = 30
+max_processes = 4        # more while the oldest job waits past scale_after_wait
+scale_after_wait = 30    # seconds
 memory = 512             # megabytes
 
 [[workers]]
 name = "default"
 queues = ["high", "default"]
-concurrency = 8          # Rust: jobs each process runs at once
+concurrency = 8          # Rust only: jobs each process runs at once
 ```
 
-A PHP worker runs one job at a time, so a PHP pool grows with `processes` and `max_processes`,
-and takes `timeout` and `tries` as `queue:work` does. A Laravel Rust job sets its own `timeout` and
-`tries`.
+| Setting            | Default                        | What it does                                                         |
+| ------------------ | ------------------------------ | -------------------------------------------------------------------- |
+| `queues`           | the connection's own queue     | read in this order of priority                                       |
+| `connection`       | the application's default      | the queue connection the pool reads                                  |
+| `processes`        | 1                              | always running                                                       |
+| `max_processes`    | `processes`                    | at most, while jobs wait; back down after two idle minutes           |
+| `scale_after_wait` | 30                             | seconds the oldest job waits before another process starts           |
+| `concurrency`      | 1                              | Rust: jobs one process runs at once. PHP refuses more than 1         |
+| `memory`           | none (PHP: `queue:work`'s own) | megabytes; past it, the worker finishes its jobs and is replaced     |
+| `max_jobs`         | none                           | the worker is replaced after this many jobs                          |
+| `max_time`         | none                           | ... or after this many seconds                                       |
+| `stop_timeout`     | 300                            | seconds a stopping worker gets to finish its jobs before `SIGKILL`   |
+| `timeout`, `tries` | none                           | PHP only, as `queue:work` takes them; a Rust job sets its own        |
+
+**A PHP worker runs one job at a time.** `concurrency` above 1 is refused at deploy rather than
+quietly ignored, with a message to raise `processes` instead. A Laravel Rust worker is one process
+running many jobs, which is why the same pool needs far fewer processes there.
+
+## How Polaris runs the workers
+
+- **Starting.** For each pool, Polaris starts `queue:work` in the application's folder: the
+  application's binary for Rust, `php artisan` with the PHP that ran `polaris:deployed` for PHP.
+  The workers get the application's own `.env`, plus `POLARIS_URL`, `POLARIS_APP` and `POLARIS_KEY`
+  from Polaris, and nothing else from Polaris's environment.
+- **Crashing.** A worker that exits on its own is started again. One that crashed waits first, 2,
+  4, 8 seconds and so on up to a minute, so a broken release does not spin a CPU.
+- **Deploying.** On `polaris:deployed`, Polaris sends `SIGTERM` to that application's workers.
+  They finish the jobs in hand, take no new one, and exit; fresh ones start on the new code and
+  settings. Past `stop_timeout` the old ones are killed. Other applications are not touched. For
+  Rust, a changed binary triggers the same restart even without the command, so old code never
+  stays in memory.
+- **Scaling.** A pool grows one process at a time up to `max_processes` while its oldest job has
+  waited longer than `scale_after_wait`, and gives processes back after two idle minutes.
+- **Memory.** Polaris reads each worker's resident memory. Past `memory`, the worker is stopped
+  the same graceful way and a fresh one takes its place.
+- **Stopping.** On `SIGTERM` or Ctrl+C, Polaris stops every worker of every application the same
+  way before it exits, so a restart of Polaris loses no job either.
+
+**Pause and resume act on the application's own queues.** Retry, forget, pause and resume run the
+framework's `queue:*` commands in the application, so they go through its database, its Redis and
+its cache. Polaris knows the difference between the two frameworks: a paused PHP queue is resumed
+with `queue:resume`, a Rust one with `queue:continue`. Pausing needs a cache store the workers
+share, such as `database` or `redis`; with `array` or `memory` the command succeeds and no worker
+ever hears of it.
 
 ## Installing the connector
 
-The application's `.env`, the same on every application of a server but for the name:
+The application's `.env` is the same on every application of a server, but for the name:
 
-```env
+```dotenv
 POLARIS_URL=http://10.0.0.5:8090
 POLARIS_KEY=the key Polaris's .env holds
 POLARIS_APP=shop                 # APP_NAME as a slug when unset
 ```
 
 `POLARIS_ENABLED=false` turns the connector off, and `POLARIS_BUFFER_LIMIT` (5000) caps how many
-attempts it holds while Polaris cannot be reached.
+attempts it holds in memory while Polaris cannot be reached. A connector never fails a job because
+Polaris is down: it keeps the attempts and sends them once Polaris answers.
 
 ### Laravel Rust
 
@@ -106,64 +154,97 @@ wident-polaris-connector = { git = "https://github.com/widentonline/wident-polar
 })
 ```
 
-At the end of the deploy script, from the application's folder:
-
-```sh
-./app polaris:deployed
-```
-
 ### Laravel on PHP
 
-Laravel 11 or later. The package registers itself:
-
-```sh
-composer require wident/polaris-connector
-```
-
-The package lives in `connectors/laravel` of this repository, and Composer reads a Git repository
-only from its root. Until it has a repository of its own, point Composer at a checkout:
+Composer installs the package from
+[wident-polaris-laravel](https://github.com/widentonline/wident-polaris-laravel), a read-only copy
+of `connectors/laravel` that [`split-laravel.yml`](.github/workflows/split-laravel.yml) pushes on
+each push to `main` and each `v*` tag. Composer reads a package only at the root of a repository,
+which is the whole reason that copy exists. **Work on the connector here, never there**: a commit
+made in the copy is overwritten by the next push.
 
 ```json
 "repositories": [
-    { "type": "path", "url": "../wident-polaris-rs/connectors/laravel" }
+    { "type": "vcs", "url": "https://github.com/widentonline/wident-polaris-laravel" }
 ]
 ```
 
-At the end of the deploy script, in place of `php artisan horizon:terminate`:
-
-```sh
-php artisan polaris:deployed
+```bash
+composer require wident/polaris-connector
 ```
 
-Polaris runs `php artisan queue:work` with the PHP binary that ran `polaris:deployed`. Pausing a
-queue needs a cache store the workers share, such as `database` or `redis`.
+The package registers itself. While the repository is private, Composer needs a GitHub token that
+can read it: `composer config --global github-oauth.github.com <token>`.
+
+## Deployment
+
+The connector's whole part in a deploy is one line, at the very end, after migrations: Polaris
+restarts the workers the moment it hears from it, and a worker started before `migrate` would run
+the new code against the old schema.
+
+**Laravel Rust:**
+
+```bash
+cd $FORGE_SITE_PATH
+
+cargo build --release
+./target/release/app migrate --force
+
+# Registers the application on its first deploy, updates it on every later one,
+# and restarts its workers on the new binary and the new polaris.toml.
+# A refusal (a folder outside POLARIS_ALLOWED_DIRS, a bad polaris.toml, a wrong
+# key) exits non-zero, so the deploy is reported as failed rather than looking
+# finished while the old workers go on running.
+./target/release/app polaris:deployed
+```
+
+**PHP**, where it takes the place of `horizon:terminate`:
+
+```bash
+cd $FORGE_SITE_PATH
+
+$FORGE_COMPOSER install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+$FORGE_PHP artisan optimize
+$FORGE_PHP artisan migrate --force
+
+$FORGE_PHP artisan polaris:deployed
+```
+
+On Forge's zero-downtime deploys the script runs in the new release before `current` is switched.
+Polaris records the folder the command ran in, so the workers start in that release and the
+next deploy moves them. Turn off Forge's _Restarting Laravel Horizon workers_ phase and remove the
+Horizon daemon: Polaris owns the workers now, and two supervisors over one queue run every job
+twice as often as anyone planned.
+
+`polaris:leave`, or **Remove from Polaris** on the application's dashboard, takes an application
+off: its workers finish their jobs and stop. The next `polaris:deployed` brings it back.
 
 ## Running Polaris
 
-```sh
+```bash
+cd apps/desktop && npm ci && npm run build && cd ../..
 cargo build --release -p wident-polaris
 ```
 
-The binary holds the web dashboard; build `apps/desktop` first (`npm ci && npm run build`) to
-embed the current one. In its folder, Polaris reads a `.env` like any Laravel Rust application:
+The dashboard is embedded in the binary at build time, which is why it is built first; on the
+server Polaris is one file and needs no Node. In its folder, Polaris reads a `.env` like any
+Laravel Rust application:
 
-```env
+```dotenv
 APP_KEY=base64:...
 APP_URL=http://10.0.0.5:8090
 DATABASE_URL=postgres://polaris@localhost/polaris
-POLARIS_KEY=                     # at least 32 characters: openssl rand -hex 32
-POLARIS_ALLOWED_DIRS=/home/forge # where applications may run from, Polaris's home when empty
-POLARIS_CONNECT_URL=             # where applications reach Polaris, APP_URL when empty
-POLARIS_KEEP_HOURS=168           # how long job attempts and queue snapshots are kept
-POLARIS_PROBE_SECONDS=5
-POLARIS_SUPERVISE=true           # false: only show what the applications report
+
+POLARIS_KEY=                       # at least 32 characters: openssl rand -hex 32
+POLARIS_ALLOWED_DIRS=/home/forge   # where applications may run from; Polaris's home when empty
+POLARIS_CONNECT_URL=               # where applications reach Polaris; APP_URL when empty
+POLARIS_KEEP_HOURS=168             # how long job attempts and queue snapshots are kept
+POLARIS_PROBE_SECONDS=5            # how often queue sizes are asked for
+POLARIS_SUPERVISE=true             # false: only show what the applications report
 ```
 
-`POLARIS_KEY` lets an application register a program for Polaris to run, so Polaris refuses any
-folder outside `POLARIS_ALLOWED_DIRS`, and any Rust binary outside it. Run Polaris as the user the
-applications deploy as, never as root, and bind it to an internal address.
-
-```sh
+```bash
 wident-polaris migrate --force
 wident-polaris user:create you@example.com    # prints a password for the web dashboard
 wident-polaris token:create laptop            # prints a token for the desktop app
@@ -171,7 +252,7 @@ wident-polaris serve --host=10.0.0.5 --port=8090
 wident-polaris polaris:apps                   # the applications registered, and what is wrong
 ```
 
-As a systemd service:
+As a Forge daemon, or with systemd:
 
 ```ini
 [Unit]
@@ -179,8 +260,8 @@ Description=Wident Polaris
 After=network.target
 
 [Service]
-WorkingDirectory=/srv/polaris
-ExecStart=/srv/polaris/wident-polaris serve --host=10.0.0.5 --port=8090
+WorkingDirectory=/home/forge/polaris
+ExecStart=/home/forge/polaris/wident-polaris serve --host=10.0.0.5 --port=8090
 KillSignal=SIGTERM
 TimeoutStopSec=330
 Restart=always
@@ -190,20 +271,42 @@ User=forge
 WantedBy=multi-user.target
 ```
 
-`TimeoutStopSec` should exceed the longest `stop_timeout`, so systemd does not kill workers that
-are still finishing their jobs.
+`TimeoutStopSec` is the part worth copying. It has to exceed the longest `stop_timeout` of any
+application, or systemd kills workers that are still finishing their jobs when Polaris restarts.
+
+### What keeps it safe
+
+`POLARIS_KEY` lets an application ask Polaris to run a program, so the key is treated as what it
+is: the right to run code as Polaris's user.
+
+- **Folders.** A registration naming a folder outside `POLARIS_ALLOWED_DIRS` is refused, and so is
+  a Rust binary outside it. A PHP registration must name a `php` binary. Paths are compared after
+  resolving symlinks, so `../` and a link out of the folder do not get through.
+- **The user.** Run Polaris as the user the applications deploy as, never as root. Whoever holds
+  the key can then do nothing the deploy user could not do already.
+- **The address.** Bind it to an internal address. The dashboard has its own users, kept in
+  Polaris's database with hashed passwords, none of them tied to any application's `users` table.
+  A signed-in browser may change something only from the dashboard's own pages
+  (`Sec-Fetch-Site: same-origin`), whatever its cookie settings.
+- **The secrets.** The connector key is compared in constant time; desktop tokens are stored only
+  as hashes.
 
 ## The dashboard
 
-Open Polaris's address in a browser and sign in. **Applications** shows every application with
-its language, folder, health, workers, waiting jobs, errors and failed jobs. Picking one shows its
-dashboard, its workers with their memory and the last lines each wrote, and its queues. Jobs,
-Failed jobs, Metrics and Batches search across all applications or one.
+Open Polaris's address in a browser and sign in.
 
-The desktop app shows several Polaris servers, such as production and staging. In **Servers**, add
-Polaris's address with a token from `token:create`; the token stays in the system keychain.
+- **Applications** lists every application with its language, folder, health, workers, waiting
+  jobs, errors and failed jobs.
+- Picking one shows its dashboard, its workers with their memory and the last lines each wrote,
+  and its queues with pause and resume.
+- **Jobs**, **Failed jobs**, **Metrics** and **Batches** search across all applications or one: by
+  job name, id or error text, outcome, queue and time range.
 
-```sh
+The desktop app shows several Polaris servers, such as production and staging. In **Servers**,
+add Polaris's address with a token from `token:create`; the token stays in the system keychain
+and never reaches the page.
+
+```bash
 cd apps/desktop
 npm run dev             # the dashboard in a browser, against POLARIS_PREVIEW_URL (127.0.0.1:8090)
 npm run tauri dev       # the desktop app
@@ -214,7 +317,7 @@ npm run tauri dev       # the desktop app
 The Rust connector's example is a small application with three kinds of jobs. Two copies in two
 folders are two applications:
 
-```sh
+```bash
 cargo build -p wident-polaris -p wident-polaris-connector --example playground
 mkdir -p try/polaris try/shop try/blog
 cp target/debug/examples/playground try/shop/app
@@ -222,22 +325,42 @@ cp target/debug/examples/playground try/blog/app
 (cd try/shop && ./app migrate --force) && (cd try/blog && ./app migrate --force)
 ```
 
-Write `try/polaris/.env` with `APP_KEY`, `APP_URL=http://127.0.0.1:8090`, a SQLite `DATABASE_URL`,
-a `POLARIS_KEY` and `POLARIS_ALLOWED_DIRS` set to the `try` folder's full path. In `try/polaris`,
-run the commands under "Running Polaris". Then register each application and queue work:
+Write `try/polaris/.env` with `APP_KEY`, `APP_URL=http://127.0.0.1:8090`, a SQLite
+`DATABASE_URL`, a `POLARIS_KEY` and `POLARIS_ALLOWED_DIRS` set to the `try` folder's full path.
+In `try/polaris`, run the commands under **Running Polaris**. Then register each application and
+queue work:
 
-```sh
+```bash
 cd try/shop
 POLARIS_URL=http://127.0.0.1:8090 POLARIS_KEY=... POLARIS_APP=shop ./app polaris:deployed
 ./app playground:dispatch 200
 ```
 
-## Tests
+## Quality checks
 
-```sh
+```bash
 cargo test --workspace
 cargo clippy --workspace --all-targets
-cargo test -p wident-polaris-api --features ts   # writes the TypeScript types
+cargo fmt --all --check
+cargo test -p wident-polaris-api --features ts      # rewrites the TypeScript types
 cd apps/desktop && npx tsc --noEmit
 cd connectors/laravel && composer install && vendor/bin/phpunit
 ```
+
+## Security
+
+A security problem does not go in an issue. Write to
+[security@wident.online](mailto:security@wident.online), or use the form at
+[wident.online/security](https://wident.online/security#reporting). The key and
+the policy are at
+[wident.online/.well-known/security.txt](https://wident.online/.well-known/security.txt).
+A reply comes within 72 hours, and the advisory is published once a patch
+exists.
+
+## Status
+
+v0.1.0, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications. Not published to crates.io or Packagist, and no release binaries yet.
+
+## License
+
+MIT.
