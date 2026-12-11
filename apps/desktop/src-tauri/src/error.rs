@@ -9,9 +9,9 @@ pub enum AppError {
     BadAddress,
     #[error("The API path is not one the app asks for.")]
     BadPath,
-    #[error("The server refused the token. Check it against POLARIS_TOKEN on the server.")]
+    #[error("Polaris refused the token: it was revoked, or made by another Polaris. Make a new one with `wident-polaris token:create` on the server.")]
     Unauthorized,
-    #[error("There is no Polaris API at this address, or POLARIS_TOKEN is not set on the server.")]
+    #[error("There is no Polaris at this address. Give Polaris's own address, such as http://10.0.0.5:8090.")]
     NotFound,
     #[error("The server is busy answering this app: wait a minute.")]
     TooManyRequests,
