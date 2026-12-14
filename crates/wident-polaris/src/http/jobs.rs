@@ -13,9 +13,14 @@ pub struct JobSearch {
     /// One application, or all of them.
     #[validate(max_length(64))]
     pub app: Option<String>,
-    /// Part of the job's name, its ID, or its error.
+    /// Part of the job's name, its ID, one of its tags, or its error.
     #[validate(max_length(200))]
     pub search: Option<String>,
+    /// One tag, whole: the runs of jobs about `App\Models\Order:42`.
+    #[validate(max_length(255))]
+    pub tag: Option<String>,
+    /// `true` for only the silenced runs, which the list otherwise leaves out.
+    pub silenced: Option<bool>,
     #[validate(max_length(64))]
     pub connection: Option<String>,
     #[validate(max_length(255))]
@@ -49,8 +54,15 @@ pub async fn index(Query(query): Query<JobSearch>) -> laravel::Result<Json<impl 
         and(JobRun::app.eq(app));
     }
     if let Some(search) = present(query.search.as_ref()) {
-        and(JobRun::name.contains(search) | JobRun::job_id.eq(search) | JobRun::error.contains(search));
+        and(JobRun::name.contains(search)
+            | JobRun::job_id.eq(search)
+            | JobRun::tags.json_contains(search)
+            | JobRun::error.contains(search));
     }
+    if let Some(tag) = present(query.tag.as_ref()) {
+        and(JobRun::tags.json_contains(tag));
+    }
+    and(JobRun::silenced.eq(query.silenced.unwrap_or(false)));
     if let Some(connection) = present(query.connection.as_ref()) {
         and(JobRun::connection.eq(connection));
     }

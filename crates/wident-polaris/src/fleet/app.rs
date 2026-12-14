@@ -22,6 +22,10 @@ pub struct AppFile {
     #[serde(default)]
     keep: KeepFile,
     #[serde(default)]
+    silenced: Vec<String>,
+    #[serde(default)]
+    silenced_tags: Vec<String>,
+    #[serde(default)]
     workers: Vec<PoolFile>,
 }
 
@@ -65,6 +69,10 @@ pub struct AppConfig {
     /// `connection:queue` or by bare queue name.
     pub waits: BTreeMap<String, u64>,
     pub keep: Keep,
+    /// Jobs, by name, whose runs that succeed stay out of the list: Horizon's `silenced`.
+    pub silenced: Vec<String>,
+    /// ... and jobs carrying one of these tags: Horizon's `silenced_tags`.
+    pub silenced_tags: Vec<String>,
     pub pools: Vec<Pool>,
 }
 
@@ -141,8 +149,15 @@ impl AppConfig {
                 completed: file.keep.completed,
                 failed: file.keep.failed,
             },
+            silenced: file.silenced,
+            silenced_tags: file.silenced_tags,
             pools,
         })
+    }
+
+    /// Whether a run of the job `name` with these tags is left out of the list when it succeeds.
+    pub fn silences(&self, name: &str, tags: &[String]) -> bool {
+        self.silenced.iter().any(|silenced| silenced == name) || tags.iter().any(|tag| self.silenced_tags.contains(tag))
     }
 
     /// Seconds the oldest job of `connection:queue` may wait, when `polaris.toml` says.

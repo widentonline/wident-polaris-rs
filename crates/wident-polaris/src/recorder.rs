@@ -1,10 +1,12 @@
 //! Keeps the attempts an application's connector reports.
 
+use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use wident_polaris_api::Outcome;
 use wident_polaris_api::connector::RunEvent;
 
+use crate::fleet::AppConfig;
 use crate::models::JobRun;
 
 /// How far apart two events of one attempt may arrive.
@@ -22,7 +24,8 @@ const SAME_ATTEMPT_SECONDS: i64 = 300;
 /// # Errors
 ///
 /// Fails when the database does.
-pub async fn store(app: &str, events: Vec<RunEvent>) -> laravel::Result<usize> {
+pub async fn store(config: &AppConfig, events: Vec<RunEvent>) -> laravel::Result<usize> {
+    let app = config.name.as_str();
     let mut stored = 0;
 
     for mut event in events {
@@ -46,6 +49,7 @@ pub async fn store(app: &str, events: Vec<RunEvent>) -> laravel::Result<usize> {
 
         match existing {
             None => {
+                let silenced = event.outcome == Outcome::Succeeded && config.silences(&event.name, &event.tags);
                 create!(JobRun {
                     app,
                     job_id: &event.job_id,
@@ -57,6 +61,8 @@ pub async fn store(app: &str, events: Vec<RunEvent>) -> laravel::Result<usize> {
                     duration_ms: event.duration_ms.unwrap_or_default(),
                     error: event.error,
                     finished_at,
+                    tags: Json(event.tags),
+                    silenced,
                 })
                 .await?;
             }
@@ -71,13 +77,17 @@ pub async fn store(app: &str, events: Vec<RunEvent>) -> laravel::Result<usize> {
                     duration_ms: (row.duration_ms > 0).then_some(row.duration_ms),
                     error: row.error.clone(),
                     finished_at: row.finished_at.as_second(),
+                    tags: row.tags.0.clone(),
                 };
                 merged.absorb(event);
+                let silenced = merged.outcome == Outcome::Succeeded && config.silences(&merged.name, &merged.tags);
 
                 update!(row {
                     outcome: merged.outcome.as_str(),
                     duration_ms: merged.duration_ms.unwrap_or_default(),
                     error: merged.error,
+                    tags: Json(merged.tags),
+                    silenced,
                 })
                 .await?;
             }

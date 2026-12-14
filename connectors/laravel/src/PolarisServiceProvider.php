@@ -8,6 +8,7 @@ use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Queue\Events\Looping;
 use Illuminate\Queue\Events\WorkerStopping;
+use Illuminate\Queue\Queue;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -28,6 +29,11 @@ final class PolarisServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->publishes([__DIR__.'/../config/polaris.php' => config_path('polaris.php')], 'polaris-config');
+
+        // Tagged as the job is dispatched, while it is still an object; the worker reads them back.
+        Queue::createPayloadUsing(fn ($connection, $queue, array $payload): array => [
+            Tags::PAYLOAD_KEY => Tags::for($payload['data']['command'] ?? null),
+        ]);
 
         Event::listen(JobProcessing::class, [Recorder::class, 'processing']);
         Event::listen(JobProcessed::class, [Recorder::class, 'processed']);

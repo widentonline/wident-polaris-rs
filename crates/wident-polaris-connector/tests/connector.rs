@@ -56,10 +56,16 @@ async fn sends_every_attempt_to_polaris(app: Application) -> laravel::Result<()>
         ("database", "default", 1)
     );
     assert!(receipt.duration_ms.is_some());
+    assert_eq!(
+        receipt.tags,
+        ["Order:1", "receipts"],
+        "the tags the job gave its attempt"
+    );
 
     let charge = events.iter().find(|event| event.name.ends_with("ChargeCard")).unwrap();
     assert_eq!(charge.outcome, Outcome::Failed);
     assert!(charge.duration_ms.is_some());
+    assert_eq!(charge.tags, ["Order:2"], "once, though the attempt sent two events");
     assert!(
         charge
             .error

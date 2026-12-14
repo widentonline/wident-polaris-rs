@@ -80,6 +80,8 @@ pub fn app(name: &str, binary: PathBuf, pools: Vec<Pool>) -> AppConfig {
         env: Default::default(),
         waits: Default::default(),
         keep: Default::default(),
+        silenced: Vec::new(),
+        silenced_tags: Vec::new(),
         pools,
     }
 }

@@ -1,9 +1,10 @@
 //! Connects a Laravel Rust application to the wident-polaris server that runs its workers.
 //!
 //! Add [`ConnectorServiceProvider`] to the application and set `POLARIS_URL`, `POLARIS_APP` and
-//! `POLARIS_APP_TOKEN`. The connector then:
+//! `POLARIS_KEY`. The connector then:
 //!
-//! - sends every attempt the worker finishes to Polaris, a few seconds later, in batches;
+//! - sends every attempt the worker finishes to Polaris, a few seconds later, in batches, with the
+//!   tags the job gave it through [`tag`];
 //! - adds `polaris:probe` and `polaris:sync`, which Polaris runs with the application's binary to
 //!   read its queues, its failed jobs and its batches;
 //! - adds `polaris:deployed`, which a deploy script runs last, so Polaris restarts the
@@ -20,7 +21,9 @@ mod models;
 mod provider;
 mod queues;
 mod tables;
+mod tags;
 
 pub use buffer::{flush, pending_events};
 pub use config::ConnectorConfig;
 pub use provider::ConnectorServiceProvider;
+pub use tags::tag;

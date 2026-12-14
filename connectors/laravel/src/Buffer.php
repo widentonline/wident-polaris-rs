@@ -35,7 +35,12 @@ final class Buffer
         for ($index = count($this->events) - 1; $index >= 0; $index--) {
             $waiting = $this->events[$index];
 
-            if ($waiting['job_id'] === $event['job_id'] && $waiting['attempt'] === $event['attempt']) {
+            // The rest of the same attempt: an attempt sends two events only when it fails the
+            // job for good, its measured run and the unmeasured failure. Anything else under the
+            // same ID and attempt is another run, such as a job retried soon after it failed.
+            if ($waiting['job_id'] === $event['job_id']
+                && $waiting['attempt'] === $event['attempt']
+                && ($waiting['duration_ms'] === null) !== ($event['duration_ms'] === null)) {
                 $this->events[$index] = self::absorb($waiting, $event);
 
                 return;
@@ -62,6 +67,7 @@ final class Buffer
         $earlier['duration_ms'] = $later['duration_ms'] ?? $earlier['duration_ms'];
         $earlier['error'] = $later['error'] ?? $earlier['error'];
         $earlier['finished_at'] = max($earlier['finished_at'], $later['finished_at']);
+        $earlier['tags'] = array_values(array_unique([...($earlier['tags'] ?? []), ...($later['tags'] ?? [])]));
 
         return $earlier;
     }

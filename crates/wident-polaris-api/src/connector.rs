@@ -49,6 +49,10 @@ pub struct RunEvent {
     pub duration_ms: Option<u64>,
     pub error: Option<String>,
     pub finished_at: i64,
+    /// What the job is about, such as `App\Models\Order:42`: the job's own `tags()`, or the
+    /// models it holds. Searchable in Polaris.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl RunEvent {
@@ -61,11 +65,21 @@ impl RunEvent {
         self.duration_ms = later.duration_ms.or(self.duration_ms);
         self.error = later.error.or_else(|| self.error.take());
         self.finished_at = self.finished_at.max(later.finished_at);
+        for tag in later.tags {
+            if !self.tags.contains(&tag) {
+                self.tags.push(tag);
+            }
+        }
     }
 
-    /// Whether both events are about the same attempt of the same job.
-    pub fn same_attempt(&self, other: &Self) -> bool {
-        self.job_id == other.job_id && self.attempt == other.attempt
+    /// Whether `other` is the rest of this event's attempt: the same job and attempt, and the half
+    /// this one lacks. An attempt sends two events only when it fails the job for good, its run,
+    /// which is measured, and the failure, which is not. Anything else is another run: a job
+    /// retried soon after it failed runs its first attempt again under the same ID.
+    pub fn completes(&self, other: &Self) -> bool {
+        self.job_id == other.job_id
+            && self.attempt == other.attempt
+            && self.duration_ms.is_some() != other.duration_ms.is_some()
     }
 }
 

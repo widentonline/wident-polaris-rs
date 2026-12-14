@@ -22,7 +22,7 @@ const BATCH: usize = 500;
 pub fn push(event: RunEvent, limit: usize) {
     let mut buffer = BUFFER.lock().unwrap_or_else(PoisonError::into_inner);
 
-    if let Some(waiting) = buffer.iter_mut().rev().find(|waiting| waiting.same_attempt(&event)) {
+    if let Some(waiting) = buffer.iter_mut().rev().find(|waiting| waiting.completes(&event)) {
         waiting.absorb(event);
         return;
     }

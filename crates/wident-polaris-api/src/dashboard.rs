@@ -129,6 +129,13 @@ dashboard_types! {
         pub error: Option<String>,
         #[cfg_attr(feature = "ts", ts(type = "number"))]
         pub finished_at: i64,
+        /// What the job is about, as its connector tagged it.
+        #[serde(default)]
+        pub tags: Vec<String>,
+        /// A run that succeeded of a job `polaris.toml` silences: kept, and left out of the list
+        /// unless asked for.
+        #[serde(default)]
+        pub silenced: bool,
     }
 
     /// Every attempt of one job, and the failed job while it waits to be retried.

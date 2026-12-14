@@ -56,7 +56,7 @@ pub fn unconfigured() -> Application {
     configure().with_env("POLARIS_URL", "").create()
 }
 
-/// A job that succeeds.
+/// A job that succeeds, tagged with its order.
 #[derive(laravel::queue::Queueable)]
 pub struct SendReceipt {
     pub order: u64,
@@ -64,7 +64,8 @@ pub struct SendReceipt {
 
 #[job]
 impl SendReceipt {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, attempt: &laravel::queue::Attempt) -> laravel::Result<()> {
+        wident_polaris_connector::tag(attempt, [format!("Order:{}", self.order), "receipts".to_owned()]);
         Ok(())
     }
 }
@@ -77,7 +78,8 @@ pub struct ChargeCard {
 
 #[job(tries = 1)]
 impl ChargeCard {
-    async fn handle(self) -> laravel::Result<()> {
+    async fn handle(self, attempt: &laravel::queue::Attempt) -> laravel::Result<()> {
+        wident_polaris_connector::tag(attempt, [format!("Order:{}", self.order)]);
         Err(laravel::Error::msg(format!(
             "The card for order {} was declined.",
             self.order

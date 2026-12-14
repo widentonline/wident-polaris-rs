@@ -520,6 +520,8 @@ async fn keeps_each_applications_runs_as_long_as_its_polaris_toml_says(app: Appl
             duration_ms: 5_u64,
             error: None::<String>,
             finished_at: laravel::now().minus(hours_ago.hours()).timestamp(),
+            tags: laravel::db::Json(Vec::<String>::new()),
+            silenced: false,
         })
         .await
     };
@@ -537,4 +539,79 @@ async fn keeps_each_applications_runs_as_long_as_its_polaris_toml_says(app: Appl
     assert_eq!(kept, ["blog-old-success", "shop-new-success", "shop-old-failure"]);
 
     Ok(())
+}
+
+fn app_that_silences() -> Application {
+    let mut shop = common::app(
+        "shop",
+        std::path::PathBuf::from("/nonexistent/shop"),
+        vec![common::pool(1)],
+    );
+    shop.silenced = vec!["Heartbeat".to_owned()];
+    shop.silenced_tags = vec!["noisy".to_owned()];
+
+    common::configure(Fleet::from_apps([shop])).create()
+}
+
+fn tagged(job_id: &str, name: &str, outcome: &str, tags: &[&str]) -> Value {
+    let mut event = event(job_id, name, outcome, Some(5), None);
+    event["tags"] = json!(tags);
+    event
+}
+
+#[laravel::test(app = app_that_silences)]
+async fn finds_jobs_by_tag_and_leaves_silenced_successes_out(app: Application) {
+    let token = common::token(&app).await;
+    send(
+        &app,
+        "shop",
+        KEY,
+        vec![
+            tagged("a", "ShipOrder", "succeeded", &["App\\Models\\Order:42", "shipping"]),
+            tagged("b", "ShipOrder", "succeeded", &["App\\Models\\Order:7"]),
+            tagged("c", "Heartbeat", "succeeded", &[]),
+            tagged("d", "Heartbeat", "failed", &[]),
+            tagged("e", "Prune", "succeeded", &["noisy"]),
+        ],
+    )
+    .await
+    .assert_ok();
+
+    let ids = |page: Value| -> Vec<String> {
+        let mut ids: Vec<String> = page["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|run| run["job_id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let jobs = async |query: &str| {
+        ids(app
+            .get(&format!("/api/jobs?{query}"))
+            .token(&token)
+            .await
+            .assert_ok()
+            .json())
+    };
+
+    assert_eq!(
+        jobs("").await,
+        ["a", "b", "d"],
+        "a silenced job shows only when it fails"
+    );
+    assert_eq!(jobs("silenced=true").await, ["c", "e"]);
+    assert_eq!(
+        jobs("tag=App%5CModels%5COrder%3A42").await,
+        ["a"],
+        "a tag matches whole"
+    );
+    assert_eq!(jobs("tag=App%5CModels%5COrder").await, Vec::<String>::new());
+    assert_eq!(jobs("search=shipping").await, ["a"], "the search reads the tags too");
+
+    let run: api::JobRun =
+        read(app.get("/api/jobs?tag=shipping").token(&token).await.assert_ok().json()["data"][0].clone());
+    assert_eq!(run.tags, ["App\\Models\\Order:42", "shipping"]);
+    assert!(!run.silenced);
 }

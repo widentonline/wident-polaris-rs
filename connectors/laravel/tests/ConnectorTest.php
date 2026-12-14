@@ -11,6 +11,7 @@ use Orchestra\Testbench\Attributes\WithMigration;
 use Orchestra\Testbench\TestCase;
 use Wident\Polaris\Buffer;
 use Wident\Polaris\PolarisServiceProvider;
+use Wident\Polaris\Tags;
 
 require_once __DIR__.'/Jobs.php';
 
@@ -64,6 +65,7 @@ final class ConnectorTest extends TestCase
         $this->assertSame('succeeded', $events[SendReceipt::class]['outcome']);
         $this->assertIsInt($events[SendReceipt::class]['duration_ms']);
         $this->assertSame(1, $events[SendReceipt::class]['attempt']);
+        $this->assertSame(['Order:1', 'receipts'], $events[SendReceipt::class]['tags'], 'the job\'s own tags()');
 
         $failed = $events[ChargeCard::class];
         $this->assertSame('failed', $failed['outcome'], 'the failure and its run arrive as one event');
@@ -187,6 +189,30 @@ final class ConnectorTest extends TestCase
             ['outcome' => 'succeeded', 'duration_ms' => 40, 'error' => null, 'finished_at' => 9],
         );
 
-        $this->assertSame(['outcome' => 'failed', 'duration_ms' => 40, 'error' => 'declined', 'finished_at' => 10], $merged);
+        $this->assertSame(['outcome' => 'failed', 'duration_ms' => 40, 'error' => 'declined', 'finished_at' => 10, 'tags' => []], $merged);
+    }
+
+    public function test_tags_a_job_by_the_models_it_holds(): void
+    {
+        $this->assertSame(
+            [Customer::class.':42'],
+            Tags::for(new WelcomeCustomer((new Customer)->forceFill(['id' => 42]))),
+        );
+        $this->assertSame([], Tags::for('not a job'));
+    }
+
+    public function test_keeps_a_job_retried_in_the_same_batch_apart_from_its_failure(): void
+    {
+        $buffer = new Buffer;
+        $event = fn (string $outcome, ?int $duration): array => [
+            'job_id' => 'a', 'attempt' => 1, 'outcome' => $outcome, 'duration_ms' => $duration,
+            'error' => null, 'finished_at' => 1, 'tags' => [],
+        ];
+
+        $buffer->push($event('failed', 30), 100);
+        $buffer->push($event('failed', null), 100);
+        $buffer->push($event('succeeded', 25), 100);
+
+        $this->assertSame(['failed', 'succeeded'], array_column($buffer->pending(), 'outcome'));
     }
 }

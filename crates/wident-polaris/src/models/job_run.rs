@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use laravel::model::model;
 use laravel::time::Timestamp;
 use wident_polaris_api as api;
@@ -16,6 +17,8 @@ pub struct JobRun {
     pub duration_ms: u64,
     pub error: Option<String>,
     pub finished_at: Timestamp,
+    pub tags: Json<Vec<String>>,
+    pub silenced: bool,
 }
 
 impl JobRun {
@@ -36,6 +39,8 @@ impl JobRun {
             duration_ms: self.duration_ms,
             error: self.error.clone(),
             finished_at: self.finished_at.as_second(),
+            tags: self.tags.0.clone(),
+            silenced: self.silenced,
         }
     }
 }

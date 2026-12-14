@@ -47,7 +47,7 @@ fn body<T: serde::de::DeserializeOwned>(request: &Request) -> laravel::Result<T>
 pub async fn events(fleet: Inject<Fleet>, request: Request) -> laravel::Result<Json<Done>> {
     let app = sender(&request, &fleet)?;
     let batch: EventBatch = body(&request)?;
-    let stored = recorder::store(&app.name, batch.events).await?;
+    let stored = recorder::store(&app, batch.events).await?;
 
     Ok(Json(Done {
         message: format!("{stored} event(s) kept."),

@@ -73,6 +73,7 @@ final class Recorder
             'duration_ms' => $durationMs,
             'error' => $error,
             'finished_at' => time(),
+            'tags' => array_values(array_map(strval(...), (array) ($job->payload()[Tags::PAYLOAD_KEY] ?? []))),
         ], (int) config('polaris.buffer_limit', 5000));
 
         $this->buffer->flushIfDue();
