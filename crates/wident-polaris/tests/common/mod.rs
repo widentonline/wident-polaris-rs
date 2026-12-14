@@ -87,18 +87,13 @@ pub fn app(name: &str, binary: PathBuf, pools: Vec<Pool>) -> AppConfig {
 pub fn pool(processes: u16) -> Pool {
     Pool {
         name: "default".to_owned(),
-        connection: None,
-        queues: Vec::new(),
         concurrency: 1,
         min_processes: processes,
         max_processes: processes,
-        max_jobs: None,
-        max_time: None,
-        memory: None,
-        timeout: None,
-        tries: None,
         scale_after_wait: 30,
+        scale_after_jobs: 4,
         stop_timeout: 5,
+        ..Pool::default()
     }
 }
 

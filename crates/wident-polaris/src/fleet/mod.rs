@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
 pub use app::{AppConfig, AppFile, Keep};
-pub use pool::{Pool, PoolFile};
+pub use pool::{Balance, Group, Pool, PoolFile, ScaleBy};
 
 /// Every application Polaris manages, by name.
 #[derive(Debug, Default)]

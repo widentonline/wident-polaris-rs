@@ -37,7 +37,22 @@ impl Process {
     ///
     /// Fails when the binary cannot be started.
     pub fn spawn(app: &AppConfig, pool: &Pool, output: Output) -> std::io::Result<Self> {
-        let mut child = runner::command(app, &pool.worker_arguments(app.runtime))
+        let mut command = runner::command(app, &pool.worker_arguments(app.runtime));
+        if let Some(nice) = pool.nice.filter(|nice| *nice > 0) {
+            let nice = i32::from(nice);
+            // SAFETY: runs in the child between fork and exec, and calls only `setpriority`, which
+            // is async-signal-safe.
+            unsafe {
+                command.pre_exec(move || {
+                    if nix::libc::setpriority(nix::libc::PRIO_PROCESS, 0, nice) == 0 {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::last_os_error())
+                    }
+                });
+            }
+        }
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

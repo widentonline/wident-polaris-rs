@@ -217,8 +217,10 @@ impl Supervisor {
                 }
             }
 
-            for pool in &mut state.pools {
-                tend(config, pool, loads.load(&config.name, &pool.pool), now);
+            for index in 0..state.pools.len() {
+                let room = room(&state.pools, index);
+                let pool = &mut state.pools[index];
+                tend(config, pool, loads.load(&config.name, &pool.pool), room, now);
             }
         }
 
@@ -355,8 +357,25 @@ impl Supervisor {
     }
 }
 
+/// The processes the pool may add: what its balanced siblings leave of their shared budget, or no
+/// limit for a pool of its own.
+fn room(pools: &[PoolState], index: usize) -> u16 {
+    let Some(group) = &pools[index].pool.group else {
+        return u16::MAX;
+    };
+    let running: usize = pools
+        .iter()
+        .filter(|pool| pool.pool.group.as_ref() == Some(group))
+        .map(|pool| pool.slots.len())
+        .sum();
+
+    group
+        .max_processes
+        .saturating_sub(u16::try_from(running).unwrap_or(u16::MAX))
+}
+
 /// One round for one pool.
-fn tend(app: &AppConfig, state: &mut PoolState, load: Option<Load>, now: Instant) {
+fn tend(app: &AppConfig, state: &mut PoolState, load: Option<Load>, room: u16, now: Instant) {
     let pool = &state.pool;
 
     state.draining.retain_mut(|process| {
@@ -416,7 +435,7 @@ fn tend(app: &AppConfig, state: &mut PoolState, load: Option<Load>, now: Instant
     }
 
     let current = u16::try_from(state.slots.len()).unwrap_or(u16::MAX);
-    let wanted = scaling::desired(pool, current, load, &mut state.pace, now);
+    let wanted = scaling::desired(pool, current, load, room, &mut state.pace, now);
     if wanted != current {
         tracing::info!(target: "wident_polaris", app = %app.name, pool = %pool.name, from = current, to = wanted, "Resizing a pool");
     }
@@ -447,5 +466,42 @@ fn tend(app: &AppConfig, state: &mut PoolState, load: Option<Load>, now: Instant
                 tracing::error!(target: "wident_polaris", app = %app.name, program = %app.program().display(), %error, "Could not start a worker");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fleet::Group;
+
+    fn pool(queue: &str, running: usize, group: Option<&Group>) -> PoolState {
+        PoolState {
+            pool: Pool {
+                name: format!("site:{queue}"),
+                queues: vec![queue.to_owned()],
+                group: group.cloned(),
+                ..Pool::default()
+            },
+            slots: (0..running).map(|_| Slot::new()).collect(),
+            draining: Vec::new(),
+            pace: Pace::default(),
+        }
+    }
+
+    #[test]
+    fn balanced_queues_share_one_budget_of_processes() {
+        let site = Group {
+            name: "site".to_owned(),
+            max_processes: 8,
+        };
+        let pools = [
+            pool("mail", 2, Some(&site)),
+            pool("default", 5, Some(&site)),
+            pool("reports", 4, None),
+        ];
+
+        assert_eq!(room(&pools, 0), 1, "eight in all, seven running");
+        assert_eq!(room(&pools, 1), 1);
+        assert_eq!(room(&pools, 2), u16::MAX, "a pool of its own has no shared budget");
     }
 }

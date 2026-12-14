@@ -102,7 +102,7 @@ impl AppConfig {
 
     fn build(name: &str, runtime: Runtime, dir: PathBuf, command: Vec<String>, file: AppFile) -> Result<Self, String> {
         let pools = if file.workers.is_empty() {
-            vec![PoolFile::default().resolve(runtime, 0)?]
+            PoolFile::default().resolve(runtime, 0)?
         } else {
             let pools: Vec<Pool> = file
                 .workers
@@ -112,7 +112,10 @@ impl AppConfig {
                     pool.resolve(runtime, index)
                         .map_err(|error| format!("workers[{index}]: {error}"))
                 })
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .collect();
 
             let mut names: Vec<&str> = pools.iter().map(|pool| pool.name.as_str()).collect();
             names.sort_unstable();
