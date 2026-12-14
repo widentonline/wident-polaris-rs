@@ -287,15 +287,43 @@ off: its workers finish their jobs and stop. The next `polaris:deployed` brings 
 
 ## Running Polaris
 
+Each [release](https://github.com/widentonline/wident-polaris-rs/releases) carries Polaris built
+for Linux, `arm64` and `x86_64` (glibc 2.34 or newer: Debian 12, Ubuntu 22.04 and later). It is one
+file with the dashboard inside: the server needs no Rust, no Node and no build tools.
+
+```bash
+V=v0.1.0; A=$(uname -m | sed 's/aarch64/arm64/')
+curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/wident-polaris-$V-linux-$A.tar.gz
+curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf wident-polaris-$V-linux-$A.tar.gz
+mkdir -p ~/polaris && mv wident-polaris-$V-linux-$A/wident-polaris ~/polaris/ && cd ~/polaris
+```
+
+Then the `.env` below, and once:
+
+```bash
+./wident-polaris key:generate            # fills APP_KEY
+./wident-polaris migrate --force
+./wident-polaris user:create you@example.com   # prints the password once
+./wident-polaris token:create laptop           # for the desktop app; printed once
+./wident-polaris serve --host=10.0.0.5 --port=8090
+```
+
+`serve` runs under Supervisor (on Forge, a daemon) with a stop wait longer than the longest job,
+so a restart lets the workers finish. To upgrade, replace the file, run `migrate --force`, and
+restart the daemon.
+
+To build it yourself instead:
+
 ```bash
 git clone --branch v0.1.0 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
 cd apps/desktop && npm ci && npm run build && cd ../..
 cargo build --release -p wident-polaris
 ```
 
-The dashboard is embedded in the binary at build time, which is why it is built first; on the
-server Polaris is one file and needs no Node. In its folder, Polaris reads a `.env` like any
-Laravel Rust application:
+The dashboard is embedded in the binary at build time, which is why it is built first. In its
+folder, Polaris reads a `.env` like any Laravel Rust application:
 
 ```dotenv
 APP_KEY=base64:...
