@@ -42,7 +42,7 @@ about its queues. It adds no tables, no dashboard route and no gate.
 ```
 
 ```bash
-composer require wident/polaris-connector:^0.1
+composer require wident/polaris-connector:^0.2
 ```
 
 The package registers itself. Its version follows the Polaris server's: `0.1.x` of the connector
@@ -169,7 +169,7 @@ exists.
 
 ## Status
 
-v0.1.1. Tested on Laravel 13 with the `database` queue driver, against a running Polaris. Not on Packagist yet.
+v0.2.0. Tested on Laravel 13 with the `database` queue driver, against a running Polaris. Not on Packagist yet.
 
 ## License
 

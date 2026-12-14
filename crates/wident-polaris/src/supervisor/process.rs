@@ -5,12 +5,11 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Child;
 
 use crate::fleet::{AppConfig, Pool};
+use crate::identity::RunAs;
 use crate::runner;
 
 /// How many lines of a worker's output Polaris keeps.
@@ -21,6 +20,8 @@ pub type Output = Arc<Mutex<VecDeque<String>>>;
 
 pub struct Process {
     child: Child,
+    /// Who it runs as: when not Polaris's own user, `pid` is the `sudo` that started it.
+    run_as: RunAs,
     pub pid: Option<u32>,
     pub started_at: i64,
     pub output: Output,
@@ -37,7 +38,7 @@ impl Process {
     ///
     /// Fails when the binary cannot be started.
     pub fn spawn(app: &AppConfig, pool: &Pool, output: Output) -> std::io::Result<Self> {
-        let mut command = runner::command(app, &pool.worker_arguments(app.runtime));
+        let (mut command, run_as) = runner::command(app, &pool.worker_arguments(app.runtime))?;
         if let Some(nice) = pool.nice.filter(|nice| *nice > 0) {
             let nice = i32::from(nice);
             // SAFETY: runs in the child between fork and exec, and calls only `setpriority`, which
@@ -68,6 +69,7 @@ impl Process {
         Ok(Self {
             pid: child.id(),
             child,
+            run_as,
             started_at: laravel::now().timestamp().as_second(),
             output,
             stop_requested: None,
@@ -88,20 +90,29 @@ impl Process {
         }
         self.stop_requested = Some(Instant::now());
 
-        if let Some(pid) = self.pid.and_then(|pid| i32::try_from(pid).ok()) {
-            let _ = kill(Pid::from_raw(pid), Signal::SIGTERM);
+        if let Some(worker) = self.worker() {
+            self.run_as.signal(worker, "TERM");
         }
     }
 
     /// Reads the memory it holds now, and keeps the reading.
     pub fn measure(&mut self) -> Option<u64> {
-        self.memory_mb = self.pid.and_then(resident_mb);
+        self.memory_mb = self.worker().and_then(resident_mb);
         self.memory_mb
     }
 
     /// Ends it now, jobs and all: for a process that did not stop within its time.
     pub fn kill(&mut self) {
+        if let Some(worker) = self.worker() {
+            self.run_as.signal(worker, "KILL");
+        }
         let _ = self.child.start_kill();
+    }
+
+    /// The application's own process: this one, or the one `sudo` started as the application's
+    /// user.
+    fn worker(&self) -> Option<u32> {
+        self.pid.and_then(|pid| self.run_as.worker(pid))
     }
 }
 
@@ -113,7 +124,7 @@ async fn collect(stream: impl AsyncRead + Unpin, output: Output) {
         if output.len() == KEPT_LINES {
             output.pop_front();
         }
-        output.push_back(line);
+        output.push_back(line.trim_end_matches('\r').to_owned());
     }
 }
 

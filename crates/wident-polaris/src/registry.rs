@@ -14,6 +14,7 @@ use wident_polaris_api::connector::Registration;
 
 use crate::config::PolarisConfig;
 use crate::fleet::{AppConfig, Fleet};
+use crate::identity::{self, RunAs};
 use crate::models::{App, Batch, FailedJob, runtime_name};
 use crate::supervisor::Supervisor;
 
@@ -70,6 +71,47 @@ fn allowed(app: &AppConfig, folders: &[PathBuf]) -> Result<(), String> {
     }
 }
 
+/// For an application that runs as another user than Polaris's: checks that all Polaris would run
+/// as that user is that user's own, so that a deploy signed with the shared key cannot have
+/// another site's user run someone else's code. The program is the application's own binary, or
+/// the server's PHP with the folder's `artisan`; and the `polaris.toml` sent, which names the
+/// variables the workers get, is the one in the folder, read as its owner.
+async fn its_own(app: &AppConfig, run_as: &RunAs, config: &str) -> Result<(), String> {
+    if *run_as == RunAs::Polaris {
+        return Ok(());
+    }
+
+    match app.runtime {
+        Runtime::Php => {
+            let artisan = app.dir.join("artisan");
+            if app.command.len() != 2 || Path::new(&app.command[1]) != artisan {
+                return Err(format!(
+                    "A PHP application runs as `php {}`, and nothing else.",
+                    artisan.display()
+                ));
+            }
+            run_as.owns(app.program(), true)?;
+            run_as.owns(&artisan, false)?;
+        }
+        Runtime::Rust => {
+            if app.command.len() != 1 {
+                return Err("A Rust application runs as its binary, with no arguments before Polaris's.".to_owned());
+            }
+            run_as.owns(app.program(), false)?;
+        }
+    }
+
+    let path = app.dir.join("polaris.toml");
+    let on_disk = run_as.read(&path).await?.unwrap_or_default();
+    if on_disk != config {
+        return Err(format!(
+            "The polaris.toml sent is not {}: deploy from the application's own folder.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// Adds the application, or updates it, and restarts its workers on what was just deployed.
 ///
 /// # Errors
@@ -82,7 +124,14 @@ pub async fn register(
     supervisor: &Supervisor,
 ) -> laravel::Result<Arc<AppConfig>> {
     let app = AppConfig::from_registration(registration).map_err(laravel::Error::msg)?;
-    allowed(&app, &laravel::config().section::<PolarisConfig>().allowed_dirs()).map_err(laravel::Error::msg)?;
+    let config = laravel::config();
+    let config = config.section::<PolarisConfig>();
+    allowed(&app, &config.allowed_dirs()).map_err(laravel::Error::msg)?;
+    let run_as = identity::resolve(&app.dir, config.min_uid).map_err(laravel::Error::msg)?;
+    run_as.check().await.map_err(laravel::Error::msg)?;
+    its_own(&app, &run_as, &registration.config)
+        .await
+        .map_err(laravel::Error::msg)?;
 
     let now = laravel::now().timestamp();
     let command = serde_json::to_string(&registration.command)?;

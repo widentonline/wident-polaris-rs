@@ -20,6 +20,12 @@ pub struct PolarisConfig {
     #[env("POLARIS_ALLOWED_DIRS")]
     pub allowed_dirs: Option<String>,
 
+    /// The lowest user ID Polaris runs an application's processes as: an application whose folder
+    /// belongs to root or to a system user below it is refused. 1000, the first account on Debian
+    /// and Ubuntu, unless set.
+    #[env("POLARIS_MIN_UID", default = 1000)]
+    pub min_uid: u32,
+
     /// Hours a job run and a queue snapshot are kept.
     #[env("POLARIS_KEEP_HOURS", default = 168)]
     pub keep_hours: i64,

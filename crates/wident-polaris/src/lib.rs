@@ -10,6 +10,7 @@ mod config;
 mod console;
 pub mod fleet;
 mod http;
+pub mod identity;
 mod mail;
 pub mod models;
 pub mod notifications;

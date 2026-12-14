@@ -6,6 +6,36 @@ versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+One Polaris for every site on a server: it runs as a user of its own, and each application's
+workers run as the user that owns the application's folder, as each site's Horizon did on Forge.
+
+### Added
+
+- **Workers run as the folder's owner.** When an application's folder belongs to another user
+  than Polaris's, its workers and commands start through `sudo` as that user. One sudoers rule
+  allows it for every user but root (README, One Polaris for every site); without it,
+  `polaris:deployed` is refused with the lines to add. `POLARIS_KEY` reaches them through the
+  environment, never their command line. Polaris finds the worker under `sudo` to read its memory
+  and to stop it.
+- **`POLARIS_MIN_UID`**, 1000 unless set: the lowest user an application may run as.
+
+### Changed
+
+- **A deploy runs only the site's own code.** For an application of another user, Polaris checks
+  that what it would run is that user's: its own binary, or a root-owned PHP with its own
+  `artisan`, and the `polaris.toml` of its folder, read as that user, which must be the one sent.
+  Every site holds the same key, so a site that leaks it cannot have another site's user run code
+  of its own.
+- **Polaris refuses to run as root**, and runs no application as root or a system user.
+
+### Upgrading
+
+Nothing changes for an application whose folder belongs to Polaris's own user. To have one Polaris
+for several sites, create the `polaris` user and the sudoers rule as the README shows, move
+Polaris's folder to it, set `POLARIS_ALLOWED_DIRS=/home`, and change the daemon's user.
+
 ## [0.1.1] - 2026-12-15
 
 ### Fixed
@@ -60,6 +90,7 @@ application on it, Rust and PHP alike, in place of a Horizon installed in each.
 - **Desktop app** for macOS, Windows and Linux, which reads several Polaris servers with tokens kept
   in the system keychain.
 
-[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/widentonline/wident-polaris-rs/releases/tag/v0.1.0

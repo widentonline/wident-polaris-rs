@@ -12,6 +12,7 @@ use tokio::process::Command;
 
 use crate::config::PolarisConfig;
 use crate::fleet::AppConfig;
+use crate::identity::{self, RunAs};
 
 /// The variables of Polaris's own environment an application's processes still get.
 const PASSED_THROUGH: [&str; 4] = ["PATH", "HOME", "LANG", "TZ"];
@@ -19,32 +20,36 @@ const PASSED_THROUGH: [&str; 4] = ["PATH", "HOME", "LANG", "TZ"];
 /// How long a command may run before Polaris gives up on it.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// A command of the application, in its folder, with its environment and none of Polaris's, so
-/// Polaris's database and settings never reach it. Its connector learns where Polaris is, its
-/// name there and how to sign from `POLARIS_URL`, `POLARIS_APP` and `POLARIS_KEY`, which the
-/// application's `env` in `polaris.toml` may still override.
-pub fn command(app: &AppConfig, arguments: &[String]) -> Command {
-    let mut command = Command::new(app.program());
-
-    command
-        .args(app.command.iter().skip(1))
-        .args(arguments)
-        .current_dir(&app.dir)
-        .env_clear();
-    for name in PASSED_THROUGH {
-        if let Ok(value) = std::env::var(name) {
-            command.env(name, value);
-        }
-    }
+/// A command of the application, in its folder, as the user that owns the folder, with its
+/// environment and none of Polaris's, so Polaris's database and settings never reach it. Its
+/// connector learns where Polaris is, its name there and how to sign from `POLARIS_URL`,
+/// `POLARIS_APP` and `POLARIS_KEY`, which the application's `env` in `polaris.toml` may still
+/// override.
+///
+/// # Errors
+///
+/// Fails when Polaris may not run the application's processes: see [`identity::resolve`].
+pub fn command(app: &AppConfig, arguments: &[String]) -> std::io::Result<(Command, RunAs)> {
     let config = laravel::config();
     let config = config.section::<PolarisConfig>();
-    command
-        .env("POLARIS_URL", config.connect_url())
-        .env("POLARIS_APP", &app.name)
-        .env("POLARIS_KEY", config.key().unwrap_or_default())
-        .envs(&app.env);
+    let run_as = identity::resolve(&app.dir, config.min_uid).map_err(std::io::Error::other)?;
 
-    command
+    let mut env: Vec<(String, String)> = PASSED_THROUGH
+        .iter()
+        .filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?)))
+        .collect();
+    env.push(("POLARIS_URL".to_owned(), config.connect_url()));
+    env.push(("POLARIS_APP".to_owned(), app.name.clone()));
+    env.push(("POLARIS_KEY".to_owned(), config.key().unwrap_or_default().to_owned()));
+    for (name, value) in &app.env {
+        env.retain(|(kept, _)| kept != name);
+        env.push((name.clone(), value.clone()));
+    }
+
+    let arguments: Vec<String> = app.command.iter().skip(1).chain(arguments).cloned().collect();
+    let command = run_as.command(app.program(), &arguments, &app.dir, &env);
+
+    Ok((command, run_as))
 }
 
 /// Runs one command of an application's binary.
@@ -61,7 +66,9 @@ pub struct ProcessRunner;
 impl AppRunner for ProcessRunner {
     async fn run(&self, app: &AppConfig, arguments: Vec<String>) -> laravel::Result<String> {
         let shown = arguments.join(" ");
-        let output = tokio::time::timeout(TIMEOUT, command(app, &arguments).kill_on_drop(true).output())
+        let (mut command, _) = command(app, &arguments)
+            .map_err(|error| laravel::Error::msg(format!("Could not run {}: {error}", app.name)))?;
+        let output = tokio::time::timeout(TIMEOUT, command.kill_on_drop(true).output())
             .await
             .map_err(|_| laravel::Error::msg(format!("`{shown}` of {} ran past {}s", app.name, TIMEOUT.as_secs())))?
             .map_err(|error| laravel::Error::msg(format!("Could not run {}: {error}", app.program().display())))?;

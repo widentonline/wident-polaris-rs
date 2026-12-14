@@ -150,10 +150,11 @@ running many jobs, which is why the same pool needs far fewer processes there.
 
 ## How Polaris runs the workers
 
-- **Starting.** For each pool, Polaris starts `queue:work` in the application's folder: the
-  application's binary for Rust, `php artisan` with the PHP that ran `polaris:deployed` for PHP.
-  The workers get the application's own `.env`, plus `POLARIS_URL`, `POLARIS_APP` and `POLARIS_KEY`
-  from Polaris, and nothing else from Polaris's environment.
+- **Starting.** For each pool, Polaris starts `queue:work` in the application's folder, as the
+  user that owns the folder: the application's binary for Rust, `php artisan` with the PHP that
+  ran `polaris:deployed` for PHP. The workers get the application's own `.env`, plus
+  `POLARIS_URL`, `POLARIS_APP` and `POLARIS_KEY` from Polaris, and nothing else from Polaris's
+  environment.
 - **Crashing.** A worker that exits on its own is started again. One that crashed waits first, 2,
   4, 8 seconds and so on up to a minute, so a broken release does not spin a CPU.
 - **Deploying.** On `polaris:deployed`, Polaris sends `SIGTERM` to that application's workers.
@@ -197,7 +198,7 @@ Polaris is down: it keeps the attempts and sends them once Polaris answers.
 
 ```toml
 # Cargo.toml
-wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.1.1" }
+wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.2.0" }
 ```
 
 ```rust
@@ -236,7 +237,7 @@ made in the copy is overwritten by the next push.
 ```
 
 ```bash
-composer require wident/polaris-connector:^0.1
+composer require wident/polaris-connector:^0.2
 ```
 
 The package registers itself.
@@ -292,14 +293,15 @@ for Linux, `arm64` and `x86_64` (glibc 2.34 or newer: Debian 12, Ubuntu 22.04 an
 file with the dashboard inside: the server needs no Rust, no Node and no build tools.
 
 ```bash
-V=v0.1.1; A=$(uname -m | sed 's/aarch64/arm64/')
+V=v0.2.0; A=$(uname -m | sed 's/aarch64/arm64/')
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/wident-polaris-$V-linux-$A.tar.gz
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf wident-polaris-$V-linux-$A.tar.gz
-mkdir -p ~/polaris && mv wident-polaris-$V-linux-$A/wident-polaris ~/polaris/ && cd ~/polaris
+mkdir -p ~/app && mv wident-polaris-$V-linux-$A/wident-polaris ~/app/ && cd ~/app
 ```
 
+That runs as Polaris's own user (see [One Polaris for every site](#one-polaris-for-every-site)).
 Then the `.env` below, and once:
 
 ```bash
@@ -318,7 +320,7 @@ To update, from Polaris's folder:
 ```bash
 ./wident-polaris update            # shows the newest release's notes and asks before changing anything
 ./wident-polaris update --check    # only shows them
-./wident-polaris update --version=v0.1.2
+./wident-polaris update --version=v0.2.1
 ```
 
 It shows the release notes and their link on GitHub, warns when the release is a new minor
@@ -331,7 +333,7 @@ the jobs they are on. `--force` skips the question, for scripts.
 To build it yourself instead:
 
 ```bash
-git clone --branch v0.1.1 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
+git clone --branch v0.2.0 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
 cd apps/desktop && npm ci && npm run build && cd ../..
 cargo build --release -p wident-polaris
 ```
@@ -345,7 +347,8 @@ APP_URL=http://10.0.0.5:8090
 DATABASE_URL=postgres://polaris@localhost/polaris
 
 POLARIS_KEY=                       # at least 32 characters: openssl rand -hex 32
-POLARIS_ALLOWED_DIRS=/home/forge   # where applications may run from; Polaris's home when empty
+POLARIS_ALLOWED_DIRS=/home         # where applications may run from; Polaris's home when empty
+POLARIS_MIN_UID=1000               # the lowest user an application may run as; never root
 POLARIS_CONNECT_URL=               # where applications reach Polaris; APP_URL when empty
 POLARIS_KEEP_HOURS=168             # how long job attempts and queue snapshots are kept
 POLARIS_PROBE_SECONDS=5            # how often queue sizes are asked for
@@ -387,12 +390,12 @@ Description=Wident Polaris
 After=network.target
 
 [Service]
-WorkingDirectory=/home/forge/polaris
-ExecStart=/home/forge/polaris/wident-polaris serve --host=10.0.0.5 --port=8090
+WorkingDirectory=/home/polaris/app
+ExecStart=/home/polaris/app/wident-polaris serve --host=10.0.0.5 --port=8090
 KillSignal=SIGTERM
 TimeoutStopSec=330
 Restart=always
-User=forge
+User=polaris
 
 [Install]
 WantedBy=multi-user.target
@@ -404,16 +407,47 @@ unless set, and then stops the rest; the daemon's stop wait has to be longer sti
 or systemd kills Polaris first. So: each pool's `stop_timeout` (300 by default) <
 `SERVER_SHUTDOWN_TIMEOUT` (320) < `TimeoutStopSec` or Forge's stop wait (330).
 
+### One Polaris for every site
+
+Forge gives each site a user of its own, and its Horizon ran as that user. Polaris keeps it so:
+it runs as a user of its own, `polaris`, which is no site's and never root, and starts each
+application's processes as the user that owns the application's folder, through `sudo`. One rule
+allows it for every user but root, so a site added later needs nothing on the server:
+
+```bash
+# as root, once
+useradd --system --user-group --create-home --home-dir /home/polaris --shell /bin/bash polaris
+cat > /etc/sudoers.d/polaris <<'SUDO'
+Defaults:polaris !syslog, !use_pty, !pam_session
+polaris ALL=(ALL, !root) NOPASSWD:SETENV: ALL
+SUDO
+chmod 440 /etc/sudoers.d/polaris && visudo -cf /etc/sudoers.d/polaris
+```
+
+Polaris itself goes further than the rule: it runs an application only as a user from
+`POLARIS_MIN_UID` (1000) up, so never as root nor a system user such as `mysql` or `www-data`,
+and it has to be able to read the application's folder, as Forge's site folders are. Without the
+rule, `polaris:deployed` is refused with the lines above in its message. An application whose
+folder belongs to `polaris` itself runs directly, without `sudo`.
+
+`POLARIS_KEY` reaches the workers through `sudo --preserve-env`, never their command line, which
+every user on the server can read.
+
 ### What keeps it safe
 
-`POLARIS_KEY` lets an application ask Polaris to run a program, so the key is treated as what it
-is: the right to run code as Polaris's user.
+`POLARIS_KEY` lets an application ask Polaris to run a program, and every site holds it, so
+Polaris trusts a registration only as far as the server's own files back it.
 
 - **Folders.** A registration naming a folder outside `POLARIS_ALLOWED_DIRS` is refused, and so is
   a Rust binary outside it. A PHP registration must name a `php` binary. Paths are compared after
   resolving symlinks, so `../` and a link out of the folder do not get through.
-- **The user.** Run Polaris as the user the applications deploy as, never as root. Whoever holds
-  the key can then do nothing the deploy user could not do already.
+- **Each site's own code.** A site runs as the user that owns its folder, and only with what
+  that user owns: its own Rust binary, or the server's PHP (a root-owned binary) with its own
+  `artisan`, and the `polaris.toml` in its folder, read as that user, which must be the one the
+  deploy sent. So a site that leaks the key cannot have another site's user run its code, a
+  binary of its own or an `LD_PRELOAD` in a made-up `polaris.toml`: each is refused.
+- **The user.** Polaris refuses to run as root, and runs no application as root or as a system
+  user. Its own web server holds no more than the `polaris` user's rights.
 - **The address.** Bind it to an internal address. The dashboard has its own users, kept in
   Polaris's database with hashed passwords, none of them tied to any application's `users` table.
   A signed-in browser may change something only from the dashboard's own pages
@@ -554,7 +588,7 @@ what to change when it does.
 
 ## Status
 
-v0.1.1, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications, on SQLite and MySQL. Each release carries Linux binaries; not published to crates.io or Packagist.
+v0.2.0, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications, on SQLite and MySQL. Each release carries Linux binaries; not published to crates.io or Packagist.
 
 ## License
 
