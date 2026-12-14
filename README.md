@@ -24,6 +24,11 @@ which registers it with Polaris on each deploy, reports its job attempts, and an
 questions about its queues. It needs no Polaris tables, no dashboard route and no user of its own,
 and **nothing on the server is edited when an application is added.**
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/applications-dark.webp">
+  <img src="docs/screenshots/applications-light.webp" alt="The Applications tab: every application on the server with its language, folder, health, workers, waiting jobs and errors" width="100%">
+</picture>
+
 ## Stack
 
 | Part        | What it is                                                                    |
@@ -372,16 +377,71 @@ is: the right to run code as Polaris's user.
 
 ## The dashboard
 
-Open Polaris's address in a browser and sign in.
+Open Polaris's address in a browser and sign in. The dashboard follows the system's light or dark
+mode; each picture here shows the one GitHub is set to.
 
-- **Applications** lists every application with its language, folder, health, workers, waiting
-  jobs, errors and failed jobs.
-- Picking one shows its dashboard, its workers with their memory and the last lines each wrote,
-  and its queues with pause and resume.
-- **Jobs**, **Failed jobs**, **Metrics** and **Batches** search across all applications or one: by
-  job name, id, tag or error text, outcome, queue and time range. A tag under a job finds every
-  job carrying it; silenced jobs show on their own when asked for. A batch with failures has a
-  button that retries them, and a queue one that clears it.
+### Applications
+
+Every application on the server, Rust and PHP side by side: its folder, health and why, workers running out of those it should have, waiting jobs and how long the oldest has waited, attempts, errors and failed jobs in the last hour, and when it last deployed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/applications-dark.webp">
+  <img src="docs/screenshots/applications-light.webp" alt="The Applications tab" width="100%">
+</picture>
+
+### Dashboard
+
+One application: its attempts, errors, failed jobs and run time, attempts per minute, its workers with their memory, crashes and the last lines each wrote, and its queues. **Restart workers** and **Remove from Polaris** act on it alone.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.webp">
+  <img src="docs/screenshots/dashboard-light.webp" alt="An application's dashboard" width="100%">
+</picture>
+
+### Queues
+
+Every queue of the application with its pending, delayed and reserved jobs, how long the oldest has waited, its attempts, errors and average run. Picking one shows its history over time, and pauses, resumes or clears it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/queues-dark.webp">
+  <img src="docs/screenshots/queues-light.webp" alt="The Queues tab" width="100%">
+</picture>
+
+### Jobs
+
+Every attempt, searchable by job name, job ID, tag or error text, and filtered by application, outcome, queue and time range. A tag under a job finds every job carrying it; silenced jobs show only when asked for.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/jobs-dark.webp">
+  <img src="docs/screenshots/jobs-light.webp" alt="The Jobs tab" width="100%">
+</picture>
+
+### Failed jobs
+
+The jobs that ran out of tries, read from each application's own `failed_jobs`, with retry and forget one by one or **Retry all**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/failed-dark.webp">
+  <img src="docs/screenshots/failed-light.webp" alt="The Failed jobs tab" width="100%">
+</picture>
+
+### Metrics
+
+Every job with its attempts, error rate, average and longest run, to find the slow ones and the ones that keep failing.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/metrics-dark.webp">
+  <img src="docs/screenshots/metrics-light.webp" alt="The Metrics tab" width="100%">
+</picture>
+
+### Batches
+
+Job batches with their progress and failures. A batch with failed jobs has a button that retries them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/batches-dark.webp">
+  <img src="docs/screenshots/batches-light.webp" alt="The Batches tab" width="100%">
+</picture>
 
 The desktop app shows several Polaris servers, such as production and staging. In **Servers**,
 add Polaris's address with a token from `token:create`; the token stays in the system keychain
