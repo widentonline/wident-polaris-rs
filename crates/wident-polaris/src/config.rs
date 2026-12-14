@@ -37,6 +37,19 @@ pub struct PolarisConfig {
     /// when unset.
     #[env("POLARIS_CONNECT_URL")]
     pub connect_url: Option<String>,
+
+    /// Who gets an email when an application needs a look, separated by commas: Horizon's
+    /// `routeMailNotificationsTo`. Sent through `MAIL_MAILER`.
+    #[env("POLARIS_NOTIFY_MAIL")]
+    pub notify_mail: Option<String>,
+
+    /// A Slack incoming webhook that gets the same: Horizon's `routeSlackNotificationsTo`.
+    #[env("POLARIS_NOTIFY_SLACK")]
+    pub notify_slack: Option<String>,
+
+    /// Minutes before Polaris tells again of a problem that lasts.
+    #[env("POLARIS_NOTIFY_REPEAT_MINUTES", default = 60)]
+    pub notify_repeat_minutes: u64,
 }
 
 impl PolarisConfig {
@@ -46,6 +59,26 @@ impl PolarisConfig {
             Some(url) if !url.trim().is_empty() => url.trim().trim_end_matches('/').to_owned(),
             _ => laravel::config().app.url.clone(),
         }
+    }
+
+    /// The email addresses notifications go to.
+    pub fn notify_mail(&self) -> Vec<String> {
+        self.notify_mail
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The Slack webhook notifications go to.
+    pub fn notify_slack(&self) -> Option<&str> {
+        self.notify_slack
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
     }
 
     /// The key, once it is long enough to trust.

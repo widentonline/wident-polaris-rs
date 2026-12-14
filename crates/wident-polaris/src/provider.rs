@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use laravel::config::mail::MailerConfig;
 use laravel::config::{Config, Env};
 use laravel::container::{Inject, Registrar};
 use laravel::foundation::{Host, ServiceProvider};
@@ -8,6 +9,8 @@ use laravel::time::ToSpan;
 use crate::config::PolarisConfig;
 use crate::console::{AppsCommand, TokenCreateCommand, UserCreateCommand};
 use crate::fleet::Fleet;
+use crate::mail::{Smtp, SmtpTransport};
+use crate::notifications::{self, Notifier};
 use crate::probes::Probes;
 use crate::registry;
 use crate::runner::{AppRunner, ProcessRunner};
@@ -27,6 +30,8 @@ fn serving(host: &Host) -> bool {
 impl ServiceProvider for PolarisServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
+        // Laravel Rust has no SMTP transport; Polaris's notifications need one.
+        config.mail.add_mailer("smtp", MailerConfig::custom("smtp"));
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -37,6 +42,10 @@ impl ServiceProvider for PolarisServiceProvider {
             Ok(Supervisor::new(fleet))
         });
         app.singleton_as(async |_| Ok(Arc::new(ProcessRunner) as Arc<dyn AppRunner>));
+        app.singleton(async |_| Ok(Notifier::default()));
+        app.mail().extend("smtp", async |app, _mailer| {
+            SmtpTransport::new(app.config().section::<Smtp>())
+        });
 
         let probe_every = app.config().section::<PolarisConfig>().probe_seconds.max(1);
         let supervise = app.config().section::<PolarisConfig>().supervise;
@@ -52,6 +61,10 @@ impl ServiceProvider for PolarisServiceProvider {
         ticks
             .every(1.minutes(), upkeep::snapshot_all)
             .name("polaris-snapshot")
+            .when(serving);
+        ticks
+            .every(1.minutes(), notifications::check)
+            .name("polaris-notify")
             .when(serving);
         // Often enough that a `keep` of an hour means about an hour.
         ticks.every(10.minutes(), prune).name("polaris-prune").when(serving);

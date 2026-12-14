@@ -169,6 +169,25 @@ struct AppCount {
 
 /// Every application at a glance, and the throughput of them all.
 pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> laravel::Result<api::Fleet> {
+    Ok(fleet_with_problems(fleet, probes, supervisor).await?.0)
+}
+
+/// Something wrong with an application, as its summary shows it and as Polaris notifies it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The same for as long as the problem lasts, while its words change: `wait:database:mail`.
+    pub key: String,
+    pub text: String,
+    /// Whether Polaris notifies it: errors in the last hour show, and stay quiet, as in Horizon.
+    pub notifies: bool,
+}
+
+/// The fleet, and each application's problems with the key that tells one from another.
+pub async fn fleet_with_problems(
+    fleet: &Fleet,
+    probes: &Probes,
+    supervisor: &Supervisor,
+) -> laravel::Result<(api::Fleet, Vec<(String, Vec<Problem>)>)> {
     let now = laravel::now().timestamp();
     let since = hour_ago();
 
@@ -209,6 +228,7 @@ pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> l
 
     let find = |rows: &[AppCount], app: &str| rows.iter().find(|row| row.app == app).map_or(0, |row| count(row.runs));
     let mut apps = Vec::new();
+    let mut problems = Vec::new();
 
     for config in fleet.apps() {
         let name = config.name.as_str();
@@ -251,15 +271,18 @@ pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> l
             deployed_at: supervisor.deployed_at(name),
             workers,
         };
-        judge(&mut summary, &config, queues, &probe, now.as_second());
+        let found = judge(&mut summary, &config, queues, &probe, now.as_second());
+        problems.push((summary.name.clone(), found));
         apps.push(summary);
     }
 
-    Ok(api::Fleet {
+    let fleet = api::Fleet {
         now: now.as_second(),
         apps,
         throughput: per_minute(&finished, now),
-    })
+    };
+
+    Ok((fleet, problems))
 }
 
 /// Sets the application's health from what is known of it, with the reasons in words.
@@ -269,15 +292,24 @@ fn judge(
     queues: &[api::connector::ProbedQueue],
     probe: &ProbeState,
     now: i64,
-) {
+) -> Vec<Problem> {
+    let problem = |key: &str, text: String| Problem {
+        key: key.to_owned(),
+        text,
+        notifies: true,
+    };
     let mut down = Vec::new();
     let mut degraded = Vec::new();
 
     let fresh = probe.at.is_some_and(|at| now - at <= STALE_PROBE);
     if !fresh {
         down.push(match &probe.error {
-            Some(error) => format!("The application does not answer: {error}"),
-            None => "The application has not answered yet".to_owned(),
+            Some(error) => problem("unanswered", format!("The application does not answer: {error}")),
+            // Polaris has just started, or the application just joined: nothing to tell anyone.
+            None => Problem {
+                notifies: false,
+                ..problem("unanswered", "The application has not answered yet".to_owned())
+            },
         });
     }
 
@@ -292,9 +324,9 @@ fn judge(
         .filter(|worker| worker.state == WorkerState::Backoff)
         .count();
     if !summary.workers.is_empty() && running == 0 {
-        down.push("No worker runs".to_owned());
+        down.push(problem("workers", "No worker runs".to_owned()));
     } else if restarting > 0 {
-        degraded.push(format!("{restarting} worker(s) keep exiting"));
+        degraded.push(problem("crashing", format!("{restarting} worker(s) keep exiting")));
     }
 
     for queue in queues {
@@ -303,17 +335,26 @@ fn judge(
         };
         let limit = config.wait_limit(&queue.connection, &queue.queue).unwrap_or(LONG_WAIT);
         if wait >= limit {
-            degraded.push(format!(
-                "A job on {}:{} has waited {} (limit {})",
-                queue.connection,
-                queue.queue,
-                span(wait),
-                span(limit)
+            degraded.push(problem(
+                &format!("wait:{}:{}", queue.connection, queue.queue),
+                format!(
+                    "A job on {}:{} has waited {} (limit {})",
+                    queue.connection,
+                    queue.queue,
+                    span(wait),
+                    span(limit)
+                ),
             ));
         }
     }
     if summary.errors_last_hour > 0 {
-        degraded.push(format!("{} error(s) in the last hour", summary.errors_last_hour));
+        degraded.push(Problem {
+            notifies: false,
+            ..problem(
+                "errors",
+                format!("{} error(s) in the last hour", summary.errors_last_hour),
+            )
+        });
     }
 
     summary.health = if !down.is_empty() {
@@ -323,7 +364,10 @@ fn judge(
     } else {
         Health::Healthy
     };
-    summary.problems = down.into_iter().chain(degraded).collect();
+    let problems: Vec<Problem> = down.into_iter().chain(degraded).collect();
+    summary.problems = problems.iter().map(|problem| problem.text.clone()).collect();
+
+    problems
 }
 
 /// `45 seconds`, `5 minutes`, `2 hours`: a wait in words, rounded down.

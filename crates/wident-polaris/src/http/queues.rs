@@ -144,6 +144,9 @@ pub async fn clear(
     upkeep::probe(&app, &*runner, &probes).await;
 
     Ok(Json(api::Done {
-        message: format!("{queue} on {connection} of {} is cleared: its waiting jobs are deleted.", app.name),
+        message: format!(
+            "{queue} on {connection} of {} is cleared: its waiting jobs are deleted.",
+            app.name
+        ),
     }))
 }

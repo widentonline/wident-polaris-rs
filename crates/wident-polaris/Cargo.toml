@@ -26,6 +26,7 @@ laravel-rust = { version = "0.3", default-features = false, features = ["databas
 wident-polaris-api = { path = "../wident-polaris-api" }
 async-trait = "0.1"
 futures = "0.3"
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 nix = { version = "0.30", features = ["signal"] }
 serde.workspace = true
 serde_json.workspace = true

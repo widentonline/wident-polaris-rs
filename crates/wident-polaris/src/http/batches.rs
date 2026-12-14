@@ -62,6 +62,9 @@ pub async fn retry(
 
     let name = batch.name.as_deref().unwrap_or(&batch.batch_id);
     Ok(Json(api::Done {
-        message: format!("The {} failed job(s) of batch {name} of {} are back on their queues.", batch.failed_jobs, app.name),
+        message: format!(
+            "The {} failed job(s) of batch {name} of {} are back on their queues.",
+            batch.failed_jobs, app.name
+        ),
     }))
 }
