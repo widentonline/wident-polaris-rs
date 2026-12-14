@@ -6,6 +6,30 @@ versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
+### Fixed
+
+- **`migrate` on MySQL.** The last migration of 0.1.0 stopped on MySQL, which refuses a column
+  comment with a backslash; SQLite and PostgreSQL accept it, so no test saw it. The comment no
+  longer has one, and a test checks every migration for it. Nothing to do on SQLite or PostgreSQL:
+  the migration already ran there, and only the comment's text changed.
+- **Workers stopped after 20 seconds.** When Polaris stops it waits `SERVER_SHUTDOWN_TIMEOUT` for
+  its workers, 20 seconds unless set, whatever the pools' `stop_timeout` and the daemon's stop
+  wait. The README now sets it to 320 and says how the three fit together: set it in Polaris's
+  `.env` too.
+
+### Added
+
+- **`wident-polaris update`.** Shows the new release's notes and link, warns when it is a new minor
+  version, lists what it will do and asks, no by default. Then it downloads the build for the
+  server, checks it against `SHA256SUMS`, swaps it in keeping `wident-polaris.old`, runs the
+  migrations (putting the old binary back if they fail) and restarts `serve`. `--check` only
+  shows; `--version` picks a release; `--force` skips the question. Updating to 0.1.1 itself is
+  still by hand: 0.1.0 has no `update`.
+- **Linux binaries on every release**, `arm64` and `x86_64`, with `SHA256SUMS`: Polaris installs
+  without Rust, Node or build tools on the server.
+
 ## [0.1.0] - 2026-12-14
 
 The first release: one Polaris per server supervises the queue workers of every Laravel
@@ -36,5 +60,6 @@ application on it, Rust and PHP alike, in place of a Horizon installed in each.
 - **Desktop app** for macOS, Windows and Linux, which reads several Polaris servers with tokens kept
   in the system keychain.
 
-[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/widentonline/wident-polaris-rs/releases/tag/v0.1.0

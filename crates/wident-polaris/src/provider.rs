@@ -7,7 +7,7 @@ use laravel::foundation::{Host, ServiceProvider};
 use laravel::time::ToSpan;
 
 use crate::config::PolarisConfig;
-use crate::console::{AppsCommand, TokenCreateCommand, UserCreateCommand};
+use crate::console::{AppsCommand, TokenCreateCommand, UpdateCommand, UserCreateCommand};
 use crate::fleet::Fleet;
 use crate::mail::{Smtp, SmtpTransport};
 use crate::notifications::{self, Notifier};
@@ -83,7 +83,8 @@ impl ServiceProvider for PolarisServiceProvider {
         app.commands()
             .add::<UserCreateCommand>()
             .add::<TokenCreateCommand>()
-            .add::<AppsCommand>();
+            .add::<AppsCommand>()
+            .add::<UpdateCommand>();
     }
 }
 

@@ -197,7 +197,7 @@ Polaris is down: it keeps the attempts and sends them once Polaris answers.
 
 ```toml
 # Cargo.toml
-wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.1.0" }
+wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.1.1" }
 ```
 
 ```rust
@@ -292,7 +292,7 @@ for Linux, `arm64` and `x86_64` (glibc 2.34 or newer: Debian 12, Ubuntu 22.04 an
 file with the dashboard inside: the server needs no Rust, no Node and no build tools.
 
 ```bash
-V=v0.1.0; A=$(uname -m | sed 's/aarch64/arm64/')
+V=v0.1.1; A=$(uname -m | sed 's/aarch64/arm64/')
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/wident-polaris-$V-linux-$A.tar.gz
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -311,13 +311,27 @@ Then the `.env` below, and once:
 ```
 
 `serve` runs under Supervisor (on Forge, a daemon) with a stop wait longer than the longest job,
-so a restart lets the workers finish. To upgrade, replace the file, run `migrate --force`, and
-restart the daemon.
+so a restart lets the workers finish.
+
+To update, from Polaris's folder:
+
+```bash
+./wident-polaris update            # shows the newest release's notes and asks before changing anything
+./wident-polaris update --check    # only shows them
+./wident-polaris update --version=v0.1.2
+```
+
+It shows the release notes and their link on GitHub, warns when the release is a new minor
+version (which may change `polaris.toml` or what the connectors send), lists what it will do, and
+asks; the answer is no unless you say yes. Then it downloads the build for the server, checks it
+against `SHA256SUMS`, puts it in place keeping the old binary as `wident-polaris.old`, runs the
+migrations (putting the old binary back if they fail), and restarts `serve`, whose workers finish
+the jobs they are on. `--force` skips the question, for scripts.
 
 To build it yourself instead:
 
 ```bash
-git clone --branch v0.1.0 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
+git clone --branch v0.1.1 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
 cd apps/desktop && npm ci && npm run build && cd ../..
 cargo build --release -p wident-polaris
 ```
@@ -336,6 +350,7 @@ POLARIS_CONNECT_URL=               # where applications reach Polaris; APP_URL w
 POLARIS_KEEP_HOURS=168             # how long job attempts and queue snapshots are kept
 POLARIS_PROBE_SECONDS=5            # how often queue sizes are asked for
 POLARIS_SUPERVISE=true             # false: only show what the applications report
+SERVER_SHUTDOWN_TIMEOUT=320        # seconds the workers get to finish when Polaris stops (20 if unset)
 
 POLARIS_NOTIFY_MAIL=ops@example.com          # who gets told when an application needs a look
 POLARIS_NOTIFY_SLACK=https://hooks.slack.com/services/...   # a Slack incoming webhook, too
@@ -383,8 +398,11 @@ User=forge
 WantedBy=multi-user.target
 ```
 
-`TimeoutStopSec` is the part worth copying. It has to exceed the longest `stop_timeout` of any
-application, or systemd kills workers that are still finishing their jobs when Polaris restarts.
+`TimeoutStopSec` is the part worth copying, with `SERVER_SHUTDOWN_TIMEOUT` in Polaris's `.env`.
+When Polaris stops it gives its workers `SERVER_SHUTDOWN_TIMEOUT` seconds to finish their jobs, 20
+unless set, and then stops the rest; the daemon's stop wait has to be longer still, or Supervisor
+or systemd kills Polaris first. So: each pool's `stop_timeout` (300 by default) <
+`SERVER_SHUTDOWN_TIMEOUT` (320) < `TimeoutStopSec` or Forge's stop wait (330).
 
 ### What keeps it safe
 
@@ -536,7 +554,7 @@ what to change when it does.
 
 ## Status
 
-v0.1.0, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications. Not published to crates.io or Packagist, and no release binaries yet.
+v0.1.1, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications, on SQLite and MySQL. Each release carries Linux binaries; not published to crates.io or Packagist.
 
 ## License
 

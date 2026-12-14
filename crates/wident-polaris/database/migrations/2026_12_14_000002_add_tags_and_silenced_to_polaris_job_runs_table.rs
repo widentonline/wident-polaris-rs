@@ -6,7 +6,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table
                 .json("tags")
                 .default("[]")
-                .comment("What the job is about, such as App\\Models\\Order:42, as its connector tagged it");
+                .comment("What the job is about, such as Order:42, as its connector tagged it");
             table
                 .boolean("silenced")
                 .default(false)

@@ -17,6 +17,7 @@ pub mod probes;
 mod provider;
 mod recorder;
 pub mod registry;
+mod release;
 pub mod runner;
 pub mod stats;
 mod stopping;
