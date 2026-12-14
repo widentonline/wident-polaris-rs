@@ -42,11 +42,11 @@ about its queues. It adds no tables, no dashboard route and no gate.
 ```
 
 ```bash
-composer require wident/polaris-connector
+composer require wident/polaris-connector:^0.1
 ```
 
-The package registers itself. While the repository is private, Composer needs a GitHub token that
-can read it: `composer config --global github-oauth.github.com <token>`.
+The package registers itself. Its version follows the Polaris server's: `0.1.x` of the connector
+works with Polaris `0.1.x`. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 Then the `.env`, the same on every application of a server but for the name:
 

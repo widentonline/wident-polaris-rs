@@ -192,7 +192,7 @@ Polaris is down: it keeps the attempts and sends them once Polaris answers.
 
 ```toml
 # Cargo.toml
-wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs" }
+wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.1.0" }
 ```
 
 ```rust
@@ -231,11 +231,10 @@ made in the copy is overwritten by the next push.
 ```
 
 ```bash
-composer require wident/polaris-connector
+composer require wident/polaris-connector:^0.1
 ```
 
-The package registers itself. While the repository is private, Composer needs a GitHub token that
-can read it: `composer config --global github-oauth.github.com <token>`.
+The package registers itself.
 
 ## Deployment
 
@@ -284,6 +283,7 @@ off: its workers finish their jobs and stop. The next `polaris:deployed` brings 
 ## Running Polaris
 
 ```bash
+git clone --branch v0.1.0 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
 cd apps/desktop && npm ci && npm run build && cd ../..
 cargo build --release -p wident-polaris
 ```
@@ -437,6 +437,14 @@ the policy are at
 [wident.online/.well-known/security.txt](https://wident.online/.well-known/security.txt).
 A reply comes within 72 hours, and the advisory is published once a patch
 exists.
+
+## Versioning
+
+Polaris follows [Semantic Versioning](https://semver.org). A release is a `vX.Y.Z` tag on this
+repository; the same tag lands on wident-polaris-laravel, so the core and both connectors share one
+version and a connector works with the Polaris of the same minor version. Until 1.0, a minor
+release may change `polaris.toml` or the connector protocol: [CHANGELOG.md](CHANGELOG.md) says
+what to change when it does.
 
 ## Status
 
