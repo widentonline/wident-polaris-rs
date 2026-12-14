@@ -463,10 +463,11 @@ mod tests {
 
         let app = AppConfig::from_registration(&registration).unwrap();
 
-        assert_eq!(
-            app.pools.iter().find(|pool| pool.name == "main").unwrap().max_processes,
-            8
-        );
+        // `main` is balanced `auto`: a pool for each queue, sharing production's eight processes.
+        let main = app.pools.iter().find(|pool| pool.name == "main:images").unwrap();
+        assert_eq!(main.group.as_ref().unwrap().max_processes, 8);
+        assert_eq!(main.nice, Some(10));
+        assert_eq!(app.silenced, ["App\\Jobs\\Heartbeat"]);
         assert_eq!(app.wait_limit("redis", "mail"), Some(60));
         assert_eq!(app.keep.completed, Some(3600));
     }

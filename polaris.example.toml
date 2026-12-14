@@ -5,6 +5,11 @@
 # Queues to watch besides those the workers below work, as `connection:queue`.
 queues = ["redis:reports"]
 
+# Jobs whose runs that succeed stay out of the dashboard's Jobs list, as Horizon's `silenced`:
+# by name, or by a tag they carry. Their failures still show.
+silenced = ["App\\Jobs\\Heartbeat"]
+silenced_tags = ["noisy"]
+
 # Variables the application's processes get from Polaris, besides its own .env.
 [env]
 RUST_LOG = "info"
@@ -14,11 +19,6 @@ RUST_LOG = "info"
 [waits]
 "redis:mail" = 60
 default = 600
-
-# Jobs whose runs that succeed stay out of the dashboard's Jobs list, as Horizon's `silenced`:
-# by name, or by a tag they carry. Their failures still show.
-silenced = ["App\\Jobs\\Heartbeat"]
-silenced_tags = ["noisy"]
 
 # Seconds Polaris keeps the job runs: POLARIS_KEEP_HOURS when unset.
 [keep]

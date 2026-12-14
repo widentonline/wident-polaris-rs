@@ -112,6 +112,9 @@ These apply to the whole application, as Horizon's `waits`, `trim`, `silenced` a
 did:
 
 ```toml
+silenced = ["App\\Jobs\\Heartbeat"]   # their runs that succeed stay out of the Jobs list
+silenced_tags = ["noisy"]             # ... and those of jobs carrying one of these tags
+
 [waits]                  # seconds the oldest job may wait before the application needs a look
 "redis:mail" = 60        # by connection:queue, or by bare queue name
 default = 600
@@ -119,9 +122,6 @@ default = 600
 [keep]                   # seconds Polaris keeps the application's job runs
 completed = 3600         # the ones that succeeded
 failed = 604800          # the ones that failed or were retried
-
-silenced = ["App\\Jobs\\Heartbeat"]   # their runs that succeed stay out of the Jobs list
-silenced_tags = ["noisy"]             # ... and those of jobs carrying one of these tags
 
 [environments.production.workers.mail]
 max_processes = 8        # what changes for the `mail` worker when APP_ENV is `production`

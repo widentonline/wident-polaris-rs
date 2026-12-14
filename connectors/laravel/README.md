@@ -82,9 +82,10 @@ balance = "auto"         # each queue its own processes, out of max_processes, a
 processes = 1
 max_processes = 6
 backoff = [1, 5, 10]     # rest, sleep, force and nice are there too
-
-silenced = ["App\\Jobs\\Heartbeat"]   # its successes stay out of the Jobs list
 ```
+
+`silenced = ["App\\Jobs\\Heartbeat"]`, above the first `[[workers]]`, keeps a job's successes out
+of the Jobs list, as Horizon's `silenced`.
 
 Polaris runs each pool as `php artisan queue:work`, with the PHP binary that ran
 `polaris:deployed`, in the application's folder. Without the file the application gets one worker
