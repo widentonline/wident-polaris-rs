@@ -39,7 +39,10 @@ impl UpdateCommand {
         }
 
         if target == current {
-            console.info(format!("Polaris is v{current}, the release asked for."));
+            console.info(match self.version {
+                Some(_) => format!("Polaris is v{current} already."),
+                None => format!("Polaris is v{current}, the newest release."),
+            });
             return Ok(());
         }
         if target < current && self.version.is_none() {
