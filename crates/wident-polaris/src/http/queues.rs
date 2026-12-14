@@ -2,7 +2,7 @@ use laravel::prelude::*;
 use wident_polaris_api::{self as api, Runtime};
 
 use super::apps::find;
-use crate::fleet::Fleet;
+use crate::fleet::{AppConfig, Fleet};
 use crate::probes::Probes;
 use crate::runner::AppRunner;
 use crate::stats;
@@ -60,6 +60,16 @@ pub async fn history(
     ))
 }
 
+/// Whether the application's last probe saw the queue: Polaris acts only on queues it knows.
+fn probed(probes: &Probes, app: &AppConfig, connection: &str, queue: &str) -> bool {
+    probes.get(&app.name).probe.is_some_and(|probe| {
+        probe
+            .queues
+            .iter()
+            .any(|probed| probed.connection == connection && probed.queue == queue)
+    })
+}
+
 /// Runs `queue:pause`, or the command that undoes it, for a queue the application's last probe
 /// saw, then probes again so the answer shows the change. Laravel Rust undoes a pause with
 /// `queue:continue`, and Laravel on PHP with `queue:resume`.
@@ -71,13 +81,7 @@ async fn toggle(
     runner: &dyn AppRunner,
 ) -> laravel::Result<Json<api::Done>> {
     let app = find(fleet, &app)?;
-    let known = probes.get(&app.name).probe.is_some_and(|probe| {
-        probe
-            .queues
-            .iter()
-            .any(|probed| probed.connection == connection && probed.queue == queue)
-    });
-    laravel::abort_unless(known, 404)?;
+    laravel::abort_unless(probed(probes, &app, &connection, &queue), 404)?;
 
     let command = match (pause, app.runtime) {
         (true, _) => "queue:pause",
@@ -118,4 +122,28 @@ pub async fn resume(
     runner: Inject<dyn AppRunner>,
 ) -> laravel::Result<Json<api::Done>> {
     toggle(false, path, &fleet, &probes, &*runner).await
+}
+
+/// Deletes every job waiting on the queue, through the application's `queue:clear`, then probes
+/// again so the answer shows it empty. Laravel on PHP asks before clearing in production, so
+/// Polaris passes `--force`: the dashboard has asked already.
+pub async fn clear(
+    Params((app, connection, queue)): Params<(String, String, String)>,
+    fleet: Inject<Fleet>,
+    probes: Inject<Probes>,
+    runner: Inject<dyn AppRunner>,
+) -> laravel::Result<Json<api::Done>> {
+    let app = find(&fleet, &app)?;
+    laravel::abort_unless(probed(&probes, &app, &connection, &queue), 404)?;
+
+    let mut arguments = vec!["queue:clear".to_owned(), connection.clone(), format!("--queue={queue}")];
+    if app.runtime == Runtime::Php {
+        arguments.push("--force".to_owned());
+    }
+    runner.run(&app, arguments).await?;
+    upkeep::probe(&app, &*runner, &probes).await;
+
+    Ok(Json(api::Done {
+        message: format!("{queue} on {connection} of {} is cleared: its waiting jobs are deleted.", app.name),
+    }))
 }

@@ -47,6 +47,8 @@ pub fn web(route: &mut Router) {
             route.get("/apps/{app}/queues/{connection}/{queue}/history", queues::history);
             route.post("/apps/{app}/queues/{connection}/{queue}/pause", queues::pause);
             route.post("/apps/{app}/queues/{connection}/{queue}/continue", queues::resume);
+            route.post("/apps/{app}/queues/{connection}/{queue}/clear", queues::clear);
+            route.post("/apps/{app}/batches/{batch}/retry", batches::retry);
 
             route.get("/apps/{app}/jobs/{job_id}", jobs::show);
 

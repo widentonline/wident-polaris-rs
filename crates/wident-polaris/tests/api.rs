@@ -299,6 +299,16 @@ async fn copies_the_failed_jobs_and_retries_one_through_the_application(app: App
             .json(),
     );
     assert_eq!(batches.data.len(), 1);
+
+    app.post("/api/apps/shop/batches/batch-1/retry")
+        .token(&token)
+        .await
+        .assert_ok();
+    assert!(common::ran("shop", &["queue:retry-batch", "batch-1"]));
+    app.post("/api/apps/shop/batches/batch-nope/retry")
+        .token(&token)
+        .await
+        .assert_status(404);
 }
 
 #[laravel::test(app = common::create)]
@@ -313,6 +323,24 @@ async fn pauses_only_a_queue_the_application_has(app: Application) {
     assert!(common::ran("shop", &["queue:pause", "database:default"]));
 
     app.post("/api/apps/shop/queues/database/nothing/pause")
+        .token(&token)
+        .await
+        .assert_status(404);
+}
+
+#[laravel::test(app = common::create)]
+async fn clears_only_a_queue_the_application_has(app: Application) {
+    let token = common::token(&app).await;
+    common::probe_all(&app).await;
+
+    app.post("/api/apps/shop/queues/database/default/clear")
+        .token(&token)
+        .await
+        .assert_ok();
+    // `shop` runs Laravel Rust, whose queue:clear asks nothing; PHP's gets --force.
+    assert!(common::ran("shop", &["queue:clear", "database", "--queue=default"]));
+
+    app.post("/api/apps/shop/queues/database/nothing/clear")
         .token(&token)
         .await
         .assert_status(404);
