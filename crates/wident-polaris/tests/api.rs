@@ -589,7 +589,7 @@ async fn finds_jobs_by_tag_and_leaves_silenced_successes_out(app: Application) {
     };
     let jobs = async |query: &str| {
         ids(app
-            .get(&format!("/api/jobs?{query}"))
+            .get(format!("/api/jobs?{query}"))
             .token(&token)
             .await
             .assert_ok()
