@@ -96,6 +96,7 @@ pub async fn register(
                 dir: registration.dir.clone(),
                 command,
                 config: registration.config.clone(),
+                environment: registration.environment.clone(),
                 deployed_at: now,
             })
             .await?;
@@ -107,6 +108,7 @@ pub async fn register(
                 dir: &registration.dir,
                 command,
                 config: &registration.config,
+                environment: registration.environment.clone(),
                 registered_at: now,
                 deployed_at: now,
             })
@@ -186,6 +188,7 @@ mod tests {
                 dir: dir.display().to_string(),
                 command: vec![program.display().to_string()],
                 config: String::new(),
+                environment: None,
             })
             .unwrap()
         };

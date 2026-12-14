@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use laravel::config::{Config, Env};
-use laravel::container::Registrar;
+use laravel::container::{Inject, Registrar};
 use laravel::foundation::{Host, ServiceProvider};
 use laravel::time::ToSpan;
 
@@ -53,7 +53,8 @@ impl ServiceProvider for PolarisServiceProvider {
             .every(1.minutes(), upkeep::snapshot_all)
             .name("polaris-snapshot")
             .when(serving);
-        ticks.every(1.hours(), prune).name("polaris-prune").when(serving);
+        // Often enough that a `keep` of an hour means about an hour.
+        ticks.every(10.minutes(), prune).name("polaris-prune").when(serving);
         if supervise {
             ticks
                 .every(1.seconds(), upkeep::supervise)
@@ -73,8 +74,8 @@ impl ServiceProvider for PolarisServiceProvider {
     }
 }
 
-async fn prune() -> laravel::Result<()> {
-    let deleted = upkeep::prune().await?;
+async fn prune(fleet: Inject<Fleet>) -> laravel::Result<()> {
+    let deleted = upkeep::prune(&fleet).await?;
     tracing::debug!(target: "wident_polaris", deleted, "Pruned old job runs and snapshots");
 
     Ok(())

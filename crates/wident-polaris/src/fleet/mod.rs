@@ -19,6 +19,16 @@
 //! processes = 1
 //! max_processes = 4                   # scale out while jobs wait
 //! memory = 512                        # megabytes: past it, a worker restarts after its jobs
+//!
+//! [waits]                             # seconds the oldest job may wait before it needs a look
+//! "redis:high" = 60
+//!
+//! [keep]                              # seconds the job runs are kept
+//! completed = 3600
+//! failed = 604800
+//!
+//! [environments.production.workers.high]
+//! max_processes = 8                   # what changes when APP_ENV is `production`
 //! ```
 
 mod app;
@@ -27,7 +37,7 @@ mod pool;
 use std::collections::BTreeMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
-pub use app::{AppConfig, AppFile};
+pub use app::{AppConfig, AppFile, Keep};
 pub use pool::{Pool, PoolFile};
 
 /// Every application Polaris manages, by name.

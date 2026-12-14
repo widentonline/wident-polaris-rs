@@ -14,6 +14,7 @@ use crate::fleet::{AppConfig, Fleet};
 use crate::models::{Batch, FailedJob, JobRun, QueueSnapshot};
 use crate::probes::Probes;
 use crate::runner::{AppRunner, json_line};
+use crate::stats::errors;
 use crate::stopping;
 use crate::supervisor::Supervisor;
 
@@ -154,22 +155,62 @@ pub async fn snapshot_all(fleet: Inject<Fleet>, probes: Inject<Probes>) -> larav
     Ok(())
 }
 
-/// Deletes job runs and snapshots older than `POLARIS_KEEP_HOURS`, and returns how many went.
+/// Deletes job runs and snapshots past their time, and returns how many went.
+///
+/// An application whose `polaris.toml` sets `keep` has its runs kept that long: the ones that
+/// succeeded apart from the ones that failed or were retried, as Horizon trims them. Everything else
+/// goes after `POLARIS_KEEP_HOURS`.
 ///
 /// # Errors
 ///
 /// Fails when the database does.
-pub async fn prune() -> laravel::Result<u64> {
+pub async fn prune(fleet: &Fleet) -> laravel::Result<u64> {
+    let now = laravel::now();
     let hours = laravel::config().section::<PolarisConfig>().keep_hours.max(1);
-    let before = laravel::now().minus(hours.hours()).timestamp();
+    let default_before = now.minus(hours.hours()).timestamp();
+    let before = |seconds: Option<u64>| {
+        seconds.map_or(default_before, |seconds| {
+            now.minus(i64::try_from(seconds).unwrap_or(i64::MAX).seconds())
+                .timestamp()
+        })
+    };
 
-    let runs = JobRun::query().filter(JobRun::finished_at.lt(before)).delete().await?;
-    let snapshots = QueueSnapshot::query()
-        .filter(QueueSnapshot::taken_at.lt(before))
+    let mut deleted = 0;
+    let mut own_keep = Vec::new();
+
+    for app in fleet.apps().into_iter().filter(|app| !app.keep.is_default()) {
+        own_keep.push(app.name.clone());
+
+        deleted += JobRun::query()
+            .filter(
+                JobRun::app.eq(&app.name)
+                    & JobRun::outcome.is_not_in(errors())
+                    & JobRun::finished_at.lt(before(app.keep.completed)),
+            )
+            .delete()
+            .await?;
+        deleted += JobRun::query()
+            .filter(
+                JobRun::app.eq(&app.name)
+                    & JobRun::outcome.is_in(errors())
+                    & JobRun::finished_at.lt(before(app.keep.failed)),
+            )
+            .delete()
+            .await?;
+    }
+
+    let mut rest = JobRun::query().filter(JobRun::finished_at.lt(default_before));
+    if !own_keep.is_empty() {
+        rest = rest.filter(JobRun::app.is_not_in(own_keep));
+    }
+    deleted += rest.delete().await?;
+
+    deleted += QueueSnapshot::query()
+        .filter(QueueSnapshot::taken_at.lt(default_before))
         .delete()
         .await?;
 
-    Ok(runs + snapshots)
+    Ok(deleted)
 }
 
 /// One round of the supervisor.

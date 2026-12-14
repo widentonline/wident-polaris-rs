@@ -15,6 +15,8 @@ pub struct App {
     pub command: String,
     /// The text of the application's `polaris.toml`.
     pub config: String,
+    /// The `APP_ENV` the last deploy ran under.
+    pub environment: Option<String>,
     pub registered_at: Timestamp,
     pub deployed_at: Timestamp,
 }
@@ -40,6 +42,7 @@ impl App {
             dir: self.dir.clone(),
             command: serde_json::from_str(&self.command).ok()?,
             config: self.config.clone(),
+            environment: self.environment.clone(),
         })
     }
 }

@@ -35,6 +35,7 @@ impl DeployedCommand {
             dir: dir.display().to_string(),
             command: vec![std::env::current_exe()?.display().to_string()],
             config,
+            environment: Some(laravel::config().app.env.to_string()),
         };
 
         let response = client::post(format!("{}{DEPLOYED_PATH}", target.url))

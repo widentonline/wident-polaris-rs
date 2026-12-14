@@ -34,6 +34,8 @@ final class DeployedCommand extends Command
             'dir' => base_path(),
             'command' => [PHP_BINARY, base_path('artisan')],
             'config' => is_file($file) ? (string) file_get_contents($file) : '',
+            // Picks the `[environments.<name>]` overrides of polaris.toml, as Horizon's own.
+            'environment' => (string) app()->environment(),
         ];
 
         try {

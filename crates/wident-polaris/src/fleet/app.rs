@@ -8,7 +8,8 @@ use wident_polaris_api::connector::Registration;
 use super::pool::{Pool, PoolFile};
 use super::valid_name;
 
-/// An application's `polaris.toml`, as its repository holds it.
+/// An application's `polaris.toml`, as its repository holds it, its environment's overrides
+/// applied.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppFile {
@@ -17,7 +18,33 @@ pub struct AppFile {
     #[serde(default)]
     env: BTreeMap<String, String>,
     #[serde(default)]
+    waits: BTreeMap<String, u64>,
+    #[serde(default)]
+    keep: KeepFile,
+    #[serde(default)]
     workers: Vec<PoolFile>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeepFile {
+    completed: Option<u64>,
+    failed: Option<u64>,
+}
+
+/// How long Polaris keeps an application's job runs, in seconds. `None` is `POLARIS_KEEP_HOURS`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Keep {
+    /// Runs that succeeded. Nobody reads them for long, and a busy queue writes thousands.
+    pub completed: Option<u64>,
+    /// Runs that failed or were retried: the history somebody goes looking for.
+    pub failed: Option<u64>,
+}
+
+impl Keep {
+    pub fn is_default(&self) -> bool {
+        self.completed.is_none() && self.failed.is_none()
+    }
 }
 
 /// An application Polaris manages.
@@ -34,6 +61,10 @@ pub struct AppConfig {
     /// Variables its processes get. They get nothing else of Polaris's environment but `PATH`,
     /// `HOME`, `LANG` and `TZ`, so Polaris's own settings never leak into an application.
     pub env: BTreeMap<String, String>,
+    /// Seconds a queue's oldest job may wait before the application needs a look, by
+    /// `connection:queue` or by bare queue name.
+    pub waits: BTreeMap<String, u64>,
+    pub keep: Keep,
     pub pools: Vec<Pool>,
 }
 
@@ -60,8 +91,11 @@ impl AppConfig {
             _ => return Err("The command must start with the absolute path of a program.".to_owned()),
         }
 
-        let file: AppFile =
+        let table: toml::Table =
             toml::from_str(&registration.config).map_err(|error| format!("polaris.toml: {}", error.message()))?;
+        let table = for_environment(table, registration.environment.as_deref())
+            .map_err(|error| format!("polaris.toml: {error}"))?;
+        let file = AppFile::deserialize(table).map_err(|error| format!("polaris.toml: {}", error.message()))?;
         Self::build(name, registration.runtime, dir, registration.command.clone(), file)
             .map_err(|error| format!("polaris.toml: {error}"))
     }
@@ -99,8 +133,21 @@ impl AppConfig {
             command,
             queues: file.queues,
             env: file.env,
+            waits: file.waits,
+            keep: Keep {
+                completed: file.keep.completed,
+                failed: file.keep.failed,
+            },
             pools,
         })
+    }
+
+    /// Seconds the oldest job of `connection:queue` may wait, when `polaris.toml` says.
+    pub fn wait_limit(&self, connection: &str, queue: &str) -> Option<u64> {
+        self.waits
+            .get(&format!("{connection}:{queue}"))
+            .or_else(|| self.waits.get(queue))
+            .copied()
     }
 
     /// The program that starts the application's commands.
@@ -135,6 +182,94 @@ impl AppConfig {
     }
 }
 
+/// Applies the `[environments.<environment>]` table of a `polaris.toml`, as Horizon applies its
+/// `environments`, and drops the rest.
+///
+/// A key of the environment's table replaces the file's own, except `workers`: that one is a table
+/// of worker names, each holding the settings that change for that worker.
+///
+/// ```toml
+/// [[workers]]
+/// name = "site"
+/// max_processes = 1
+///
+/// [environments.production.workers.site]
+/// max_processes = 8
+/// ```
+fn for_environment(mut table: toml::Table, environment: Option<&str>) -> Result<toml::Table, String> {
+    let environments = match table.remove("environments") {
+        None => return Ok(table),
+        Some(toml::Value::Table(environments)) => environments,
+        Some(_) => return Err("`environments` must be a table of environment names".to_owned()),
+    };
+    let Some(overrides) = environment.and_then(|environment| environments.get(environment)) else {
+        return Ok(table);
+    };
+    let environment = environment.unwrap_or_default();
+    let toml::Value::Table(overrides) = overrides else {
+        return Err(format!("`environments.{environment}` must be a table"));
+    };
+
+    for (key, value) in overrides {
+        if key != "workers" {
+            table.insert(key.clone(), value.clone());
+            continue;
+        }
+
+        let toml::Value::Table(by_name) = value else {
+            return Err(format!(
+                "`environments.{environment}.workers` must be a table of worker names"
+            ));
+        };
+        let mut workers = match table.remove("workers") {
+            None => Vec::new(),
+            Some(toml::Value::Array(workers)) => workers,
+            Some(_) => return Err("`workers` must be a list: write each as `[[workers]]`".to_owned()),
+        };
+
+        for (name, settings) in by_name {
+            let toml::Value::Table(settings) = settings else {
+                return Err(format!("`environments.{environment}.workers.{name}` must be a table"));
+            };
+            let worker = workers
+                .iter_mut()
+                .enumerate()
+                .find(|(index, worker)| worker_name(worker, *index).as_deref() == Some(name.as_str()))
+                .and_then(|(_, worker)| worker.as_table_mut())
+                .ok_or_else(|| format!("`environments.{environment}.workers.{name}`: no worker is named `{name}`"))?;
+            for (setting, value) in settings {
+                worker.insert(setting.clone(), value.clone());
+            }
+        }
+
+        table.insert("workers".to_owned(), toml::Value::Array(workers));
+    }
+
+    Ok(table)
+}
+
+/// The name a `[[workers]]` entry resolves to, as [`PoolFile`] names it.
+fn worker_name(worker: &toml::Value, index: usize) -> Option<String> {
+    let worker = worker.as_table()?;
+    let named = worker.get("name").and_then(toml::Value::as_str);
+    let first_queue = worker
+        .get("queues")
+        .and_then(toml::Value::as_array)
+        .and_then(|queues| queues.first())
+        .and_then(toml::Value::as_str);
+
+    Some(named.or(first_queue).map_or_else(
+        || {
+            if index == 0 {
+                "default".to_owned()
+            } else {
+                format!("pool-{index}")
+            }
+        },
+        str::to_owned,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,6 +281,7 @@ mod tests {
             dir: "/srv/shop".to_owned(),
             command: vec!["/srv/shop/app".to_owned()],
             config: config.to_owned(),
+            environment: None,
         }
     }
 
@@ -217,5 +353,103 @@ mod tests {
             })
             .contains("processes")
         );
+    }
+
+    #[test]
+    fn applies_the_overrides_of_the_environment_it_runs_in() {
+        let file = r#"
+            [waits]
+            "redis:mail" = 60
+            default = 600
+
+            [keep]
+            completed = 3600
+            failed = 604800
+
+            [[workers]]
+            name = "site"
+            connection = "redis"
+            queues = ["mail", "subscriptions", "default"]
+            max_processes = 1
+            memory = 192
+            tries = 3
+            timeout = 60
+
+            [environments.production.workers.site]
+            max_processes = 8
+
+            [environments.local.workers.site]
+            max_processes = 3
+
+            [environments.local.waits]
+            "redis:mail" = 5
+        "#;
+        let in_env = |environment: Option<&str>| {
+            let mut registration = registration(Runtime::Php, file);
+            registration.environment = environment.map(str::to_owned);
+            AppConfig::from_registration(&registration).unwrap()
+        };
+
+        let production = in_env(Some("production"));
+        assert_eq!(production.pools[0].max_processes, 8);
+        assert_eq!(
+            production.pools[0].memory,
+            Some(192),
+            "what the override does not name stays"
+        );
+        assert_eq!(production.wait_limit("redis", "mail"), Some(60));
+        assert_eq!(
+            production.wait_limit("redis", "default"),
+            Some(600),
+            "a bare queue name matches any connection"
+        );
+        assert_eq!(production.wait_limit("redis", "subscriptions"), None);
+        assert_eq!(
+            production.keep,
+            Keep {
+                completed: Some(3600),
+                failed: Some(604800)
+            }
+        );
+
+        let local = in_env(Some("local"));
+        assert_eq!(local.pools[0].max_processes, 3);
+        assert_eq!(local.wait_limit("redis", "mail"), Some(5));
+        assert_eq!(
+            local.wait_limit("redis", "default"),
+            None,
+            "a table the environment sets replaces the file's"
+        );
+
+        assert_eq!(in_env(Some("staging")).pools[0].max_processes, 1);
+        assert_eq!(in_env(None).pools[0].max_processes, 1);
+    }
+
+    #[test]
+    fn refuses_an_override_of_a_worker_that_does_not_exist() {
+        let mut registration = registration(
+            Runtime::Php,
+            "[[workers]]\nname = 'site'\n[environments.production.workers.mail]\nmax_processes = 2",
+        );
+        registration.environment = Some("production".to_owned());
+
+        let error = AppConfig::from_registration(&registration).unwrap_err();
+
+        assert!(error.contains("no worker is named `mail`"), "{error}");
+    }
+
+    #[test]
+    fn the_example_file_is_one_polaris_reads() {
+        let mut registration = registration(Runtime::Rust, include_str!("../../../../polaris.example.toml"));
+        registration.environment = Some("production".to_owned());
+
+        let app = AppConfig::from_registration(&registration).unwrap();
+
+        assert_eq!(
+            app.pools.iter().find(|pool| pool.name == "main").unwrap().max_processes,
+            8
+        );
+        assert_eq!(app.wait_limit("redis", "mail"), Some(60));
+        assert_eq!(app.keep.completed, Some(3600));
     }
 }

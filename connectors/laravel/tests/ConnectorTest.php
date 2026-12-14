@@ -156,6 +156,7 @@ final class ConnectorTest extends TestCase
             && $request['app'] === 'shop-php'
             && $request['runtime'] === 'php'
             && $request['dir'] === base_path()
+            && $request['environment'] === 'testing'
             && $request['command'] === [PHP_BINARY, base_path('artisan')]
             && str_contains($request['config'], "queues = ['mail']"));
     }

@@ -25,7 +25,8 @@ fn hour_ago() -> Timestamp {
     laravel::now().minus(1.hours()).timestamp()
 }
 
-/// How long a pending job may wait before the application counts as degraded, in seconds.
+/// How long a pending job may wait before the application counts as degraded, in seconds, unless its
+/// `polaris.toml` sets `waits` for the queue.
 const LONG_WAIT: u64 = 300;
 
 /// How old the last good probe may be before the application counts as down, in seconds.
@@ -250,7 +251,7 @@ pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> l
             deployed_at: supervisor.deployed_at(name),
             workers,
         };
-        judge(&mut summary, &probe, now.as_second());
+        judge(&mut summary, &config, queues, &probe, now.as_second());
         apps.push(summary);
     }
 
@@ -262,7 +263,13 @@ pub async fn fleet(fleet: &Fleet, probes: &Probes, supervisor: &Supervisor) -> l
 }
 
 /// Sets the application's health from what is known of it, with the reasons in words.
-fn judge(summary: &mut api::AppSummary, probe: &ProbeState, now: i64) {
+fn judge(
+    summary: &mut api::AppSummary,
+    config: &AppConfig,
+    queues: &[api::connector::ProbedQueue],
+    probe: &ProbeState,
+    now: i64,
+) {
     let mut down = Vec::new();
     let mut degraded = Vec::new();
 
@@ -290,8 +297,20 @@ fn judge(summary: &mut api::AppSummary, probe: &ProbeState, now: i64) {
         degraded.push(format!("{restarting} worker(s) keep exiting"));
     }
 
-    if let Some(wait) = summary.longest_wait_seconds.filter(|wait| *wait >= LONG_WAIT) {
-        degraded.push(format!("A job has waited {} minutes", wait / 60));
+    for queue in queues {
+        let Some(wait) = queue.sizes.and_then(|sizes| sizes.wait_seconds) else {
+            continue;
+        };
+        let limit = config.wait_limit(&queue.connection, &queue.queue).unwrap_or(LONG_WAIT);
+        if wait >= limit {
+            degraded.push(format!(
+                "A job on {}:{} has waited {} (limit {})",
+                queue.connection,
+                queue.queue,
+                span(wait),
+                span(limit)
+            ));
+        }
     }
     if summary.errors_last_hour > 0 {
         degraded.push(format!("{} error(s) in the last hour", summary.errors_last_hour));
@@ -305,6 +324,17 @@ fn judge(summary: &mut api::AppSummary, probe: &ProbeState, now: i64) {
         Health::Healthy
     };
     summary.problems = down.into_iter().chain(degraded).collect();
+}
+
+/// `45 seconds`, `5 minutes`, `2 hours`: a wait in words, rounded down.
+fn span(seconds: u64) -> String {
+    let (value, unit) = match seconds {
+        0..60 => (seconds, "second"),
+        60..3600 => (seconds / 60, "minute"),
+        _ => (seconds / 3600, "hour"),
+    };
+
+    format!("{value} {unit}{}", if value == 1 { "" } else { "s" })
 }
 
 /// How many of `finished` fall in each of the sixty minutes before `now`, oldest first.

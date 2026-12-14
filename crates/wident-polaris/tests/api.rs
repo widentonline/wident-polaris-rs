@@ -427,3 +427,76 @@ async fn a_deploy_registers_the_application_and_restarts_its_workers(app: Applic
 
     Ok(())
 }
+
+fn app_with_its_own_limits() -> Application {
+    let mut shop = common::app(
+        "shop",
+        std::path::PathBuf::from("/nonexistent/shop"),
+        vec![common::pool(1)],
+    );
+    shop.waits.insert("database:default".to_owned(), 10);
+    shop.keep = wident_polaris::fleet::Keep {
+        completed: Some(3600),
+        failed: None,
+    };
+    let blog = common::app(
+        "blog",
+        std::path::PathBuf::from("/nonexistent/blog"),
+        vec![common::pool(1)],
+    );
+
+    common::configure(Fleet::from_apps([shop, blog])).create()
+}
+
+#[laravel::test(app = app_with_its_own_limits)]
+async fn a_queue_past_the_wait_its_polaris_toml_allows_needs_a_look(app: Application) {
+    let token = common::token(&app).await;
+    common::probe_all(&app).await;
+
+    let fleet: api::Fleet = read(app.get("/api/fleet").token(&token).await.assert_ok().json());
+
+    // The probe says the oldest job of `database:default` has waited 12 seconds: past 10.
+    let shop = fleet.apps.iter().find(|app| app.name == "shop").unwrap();
+    assert_eq!(shop.health, Health::Degraded);
+    assert_eq!(
+        shop.problems,
+        ["A job on database:default has waited 12 seconds (limit 10 seconds)"]
+    );
+}
+
+#[laravel::test(app = app_with_its_own_limits)]
+async fn keeps_each_applications_runs_as_long_as_its_polaris_toml_says(app: Application) -> laravel::Result<()> {
+    use laravel::model::create;
+    use laravel::time::{Dates, ToSpan};
+    use wident_polaris::models::JobRun;
+
+    let run = async |app: &str, job: &str, outcome: &str, hours_ago: i64| {
+        create!(JobRun {
+            app: app,
+            job_id: job,
+            name: "SendReceipt",
+            connection: "database",
+            queue: "default",
+            attempt: 1_u32,
+            outcome: outcome,
+            duration_ms: 5_u64,
+            error: None::<String>,
+            finished_at: laravel::now().minus(hours_ago.hours()).timestamp(),
+        })
+        .await
+    };
+    run("shop", "shop-old-success", "succeeded", 2).await?;
+    run("shop", "shop-new-success", "succeeded", 0).await?;
+    run("shop", "shop-old-failure", "failed", 2).await?;
+    run("blog", "blog-old-success", "succeeded", 2).await?;
+    run("blog", "blog-ancient", "succeeded", 200).await?;
+
+    wident_polaris::upkeep::prune(&*app.resolve::<Fleet>().await).await?;
+
+    let mut kept = JobRun::query().pluck(JobRun::job_id).await?;
+    kept.sort();
+    // `shop` keeps a success an hour and a failure the default week; `blog` has no `keep`.
+    assert_eq!(kept, ["blog-old-success", "shop-new-success", "shop-old-failure"]);
+
+    Ok(())
+}

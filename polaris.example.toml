@@ -9,6 +9,17 @@ queues = ["redis:reports"]
 [env]
 RUST_LOG = "info"
 
+# Seconds a queue's oldest job may wait before the application needs a look: 300 when unset.
+# By `connection:queue`, or by bare queue name.
+[waits]
+"redis:mail" = 60
+default = 600
+
+# Seconds Polaris keeps the job runs: POLARIS_KEEP_HOURS when unset.
+[keep]
+completed = 3600             # runs that succeeded
+failed = 604800              # runs that failed or were retried
+
 [[workers]]
 name = "mail"                # unique in the application: the first queue when unset
 queues = ["mail"]            # in priority order; the connection's own queue when empty
@@ -29,3 +40,8 @@ stop_timeout = 300           # seconds a stopping process gets to finish its job
 # PHP only, as `queue:work` takes them; a Laravel Rust job sets its own.
 # timeout = 60
 # tries = 3
+
+# What changes when the application's APP_ENV is `production`: a key here replaces the one above,
+# and `workers.<name>` changes only the settings it names for that worker.
+[environments.production.workers.main]
+max_processes = 8

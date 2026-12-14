@@ -145,4 +145,8 @@ pub struct Registration {
     /// The text of its `polaris.toml`, empty when it has none.
     #[serde(default)]
     pub config: String,
+    /// The environment it runs in, its `APP_ENV`: picks the `[environments.<name>]` overrides of
+    /// its `polaris.toml`. `None` from a connector that predates them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
 }

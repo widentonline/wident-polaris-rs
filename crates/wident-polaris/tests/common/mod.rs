@@ -78,6 +78,8 @@ pub fn app(name: &str, binary: PathBuf, pools: Vec<Pool>) -> AppConfig {
         command: vec![binary.display().to_string()],
         queues: Vec::new(),
         env: Default::default(),
+        waits: Default::default(),
+        keep: Default::default(),
         pools,
     }
 }

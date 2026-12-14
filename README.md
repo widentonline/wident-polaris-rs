@@ -95,6 +95,32 @@ concurrency = 8          # Rust only: jobs each process runs at once
 | `stop_timeout`     | 300                            | seconds a stopping worker gets to finish its jobs before `SIGKILL`   |
 | `timeout`, `tries` | none                           | PHP only, as `queue:work` takes them; a Rust job sets its own        |
 
+Three tables of the file apply to the whole application, as Horizon's `waits`, `trim` and
+`environments` did:
+
+```toml
+[waits]                  # seconds the oldest job may wait before the application needs a look
+"redis:mail" = 60        # by connection:queue, or by bare queue name
+default = 600
+
+[keep]                   # seconds Polaris keeps the application's job runs
+completed = 3600         # the ones that succeeded
+failed = 604800          # the ones that failed or were retried
+
+[environments.production.workers.mail]
+max_processes = 8        # what changes for the `mail` worker when APP_ENV is `production`
+```
+
+| Setting          | Default              | What it does                                                               |
+| ---------------- | -------------------- | -------------------------------------------------------------------------- |
+| `waits`          | 300 for every queue  | past it, the application shows "needs a look" naming the queue             |
+| `keep.completed` | `POLARIS_KEEP_HOURS` | how long a run that succeeded stays searchable                             |
+| `keep.failed`    | `POLARIS_KEEP_HOURS` | how long a failed or retried run stays                                     |
+| `environments`   | none                 | per `APP_ENV`: a key replaces the file's, `workers.<name>` changes one pool |
+
+The connector sends the application's `APP_ENV` with each deploy, so the same file serves every
+server it is deployed to.
+
 **A PHP worker runs one job at a time.** `concurrency` above 1 is refused at deploy rather than
 quietly ignored, with a message to raise `processes` instead. A Laravel Rust worker is one process
 running many jobs, which is why the same pool needs far fewer processes there.
