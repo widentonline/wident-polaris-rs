@@ -69,6 +69,44 @@ async fn keeps_the_attempts_a_connector_sends_and_folds_a_late_failure_in(app: A
 }
 
 #[laravel::test(app = common::create)]
+async fn a_job_retried_moments_after_it_failed_keeps_runs_of_its_own(app: Application) -> laravel::Result<()> {
+    // The last attempt fails: its run, then the failure for good.
+    send(
+        &app,
+        "shop",
+        KEY,
+        vec![
+            event("c", "ChargeCard", "failed", Some(30), Some("declined")),
+            event("c", "ChargeCard", "failed", None, Some("declined")),
+        ],
+    )
+    .await
+    .assert_ok();
+    // Retried from the dashboard a minute later: the first attempt again, under the same ID.
+    send(
+        &app,
+        "shop",
+        KEY,
+        vec![event("c", "ChargeCard", "succeeded", Some(25), None)],
+    )
+    .await
+    .assert_ok();
+
+    let runs = JobRun::query().order_by(JobRun::id).get().await?;
+    let seen: Vec<_> = runs
+        .iter()
+        .map(|run| (run.outcome.as_str(), run.duration_ms, run.error.as_deref()))
+        .collect();
+    assert_eq!(
+        seen,
+        [("failed", 30, Some("declined")), ("succeeded", 25, None)],
+        "the failure folds into its run once; the retry is a run of its own"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn takes_events_only_signed_with_polaris_key_from_a_known_application(app: Application) {
     send(&app, "shop", "wrong-token-0123456789", vec![])
         .await

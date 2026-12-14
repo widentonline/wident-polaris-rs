@@ -11,8 +11,13 @@ use crate::models::JobRun;
 const SAME_ATTEMPT_SECONDS: i64 = 300;
 
 /// Writes each event as its attempt's row, or folds it into the row another event already wrote:
-/// the two events of a job's failed last attempt may arrive in separate batches, moments apart. A
-/// job retried later runs its first attempt again under the same ID, and gets a row of its own.
+/// the two events of a job's failed last attempt may arrive in separate batches, moments apart.
+///
+/// Those two are the only events one attempt sends, and only one of them is measured: the run, and
+/// the failure for good, which carries no duration. An event folds into the attempt's latest row
+/// only when it is the half that row lacks. Anything else is another run: a job retried from the
+/// dashboard starts again at its first attempt under the same ID, a minute later or a week later,
+/// and keeps its own rows.
 ///
 /// # Errors
 ///
@@ -34,8 +39,10 @@ pub async fn store(app: &str, events: Vec<RunEvent>) -> laravel::Result<usize> {
                     & JobRun::attempt.eq(event.attempt)
                     & JobRun::finished_at.ge(since),
             )
+            .order_by(JobRun::id.desc())
             .first()
-            .await?;
+            .await?
+            .filter(|row| (row.duration_ms > 0) != event.duration_ms.is_some());
 
         match existing {
             None => {
