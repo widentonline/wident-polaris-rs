@@ -88,15 +88,28 @@ concurrency = 8          # Rust only: jobs each process runs at once
 | `processes`        | 1                              | always running                                                       |
 | `max_processes`    | `processes`                    | at most, while jobs wait; back down after two idle minutes           |
 | `scale_after_wait` | 30                             | seconds the oldest job waits before another process starts           |
+| `scale_by`         | `"wait"`                       | `"size"`: grow while more than `scale_after_jobs` wait per job slot  |
+| `scale_after_jobs` | 4                              | with `scale_by = "size"`, jobs waiting per job the processes run     |
+| `balance`          | none                           | `"simple"` or `"auto"`: processes of their own for each queue        |
 | `concurrency`      | 1                              | Rust: jobs one process runs at once. PHP refuses more than 1         |
 | `memory`           | none (PHP: `queue:work`'s own) | megabytes; past it, the worker finishes its jobs and is replaced     |
 | `max_jobs`         | none                           | the worker is replaced after this many jobs                          |
 | `max_time`         | none                           | ... or after this many seconds                                       |
 | `stop_timeout`     | 300                            | seconds a stopping worker gets to finish its jobs before `SIGKILL`   |
+| `sleep`            | `queue:work`'s own (3)         | seconds an idle worker waits before asking for a job again           |
+| `nice`             | none                           | 0 to 19: the processes yield the CPU to the web requests             |
 | `timeout`, `tries` | none                           | PHP only, as `queue:work` takes them; a Rust job sets its own        |
+| `rest`, `backoff`  | none                           | PHP only: seconds between jobs; seconds before a retry (`[1, 5, 10]`) |
+| `force`            | false                          | PHP only: work while the application is down for maintenance         |
 
-Three tables of the file apply to the whole application, as Horizon's `waits`, `trim` and
-`environments` did:
+**Balancing, as Horizon's `balance`.** Without it, every process of a pool works its queues in
+priority order. `balance = "simple"` splits `max_processes` evenly over the queues, fixed.
+`balance = "auto"` gives each queue `processes` of its own and lets each grow while its jobs wait,
+out of one budget of `max_processes` for the whole pool: a busy queue takes what a quiet one
+leaves.
+
+These apply to the whole application, as Horizon's `waits`, `trim`, `silenced` and `environments`
+did:
 
 ```toml
 [waits]                  # seconds the oldest job may wait before the application needs a look
@@ -107,6 +120,9 @@ default = 600
 completed = 3600         # the ones that succeeded
 failed = 604800          # the ones that failed or were retried
 
+silenced = ["App\\Jobs\\Heartbeat"]   # their runs that succeed stay out of the Jobs list
+silenced_tags = ["noisy"]             # ... and those of jobs carrying one of these tags
+
 [environments.production.workers.mail]
 max_processes = 8        # what changes for the `mail` worker when APP_ENV is `production`
 ```
@@ -116,6 +132,8 @@ max_processes = 8        # what changes for the `mail` worker when APP_ENV is `p
 | `waits`          | 300 for every queue  | past it, the application shows "needs a look" naming the queue             |
 | `keep.completed` | `POLARIS_KEEP_HOURS` | how long a run that succeeded stays searchable                             |
 | `keep.failed`    | `POLARIS_KEEP_HOURS` | how long a failed or retried run stays                                     |
+| `silenced`       | none                 | jobs, by name, whose successes the list leaves out; failures still show    |
+| `silenced_tags`  | none                 | the same, for jobs carrying one of these tags                              |
 | `environments`   | none                 | per `APP_ENV`: a key replaces the file's, `workers.<name>` changes one pool |
 
 The connector sends the application's `APP_ENV` with each deploy, so the same file serves every
@@ -139,15 +157,19 @@ running many jobs, which is why the same pool needs far fewer processes there.
   Rust, a changed binary triggers the same restart even without the command, so old code never
   stays in memory.
 - **Scaling.** A pool grows one process at a time up to `max_processes` while its oldest job has
-  waited longer than `scale_after_wait`, and gives processes back after two idle minutes.
+  waited longer than `scale_after_wait` (or, with `scale_by = "size"`, while more jobs wait than
+  its processes take in `scale_after_jobs` rounds), and gives processes back after two idle
+  minutes. A queue balanced `auto` grows only into what its sibling queues leave of the pool's
+  `max_processes`.
 - **Memory.** Polaris reads each worker's resident memory. Past `memory`, the worker is stopped
   the same graceful way and a fresh one takes its place.
 - **Stopping.** On `SIGTERM` or Ctrl+C, Polaris stops every worker of every application the same
   way before it exits, so a restart of Polaris loses no job either.
 
-**Pause and resume act on the application's own queues.** Retry, forget, pause and resume run the
-framework's `queue:*` commands in the application, so they go through its database, its Redis and
-its cache. Polaris knows the difference between the two frameworks: a paused PHP queue is resumed
+**Pause and resume act on the application's own queues.** Retry, forget, pause, resume, clearing a
+queue and retrying a batch run the framework's `queue:*` commands in the application, so they go
+through its database, its Redis and its cache. Clearing a PHP queue passes `--force`, which
+`queue:clear` asks for in production; the dashboard asks for a second click instead. Polaris knows the difference between the two frameworks: a paused PHP queue is resumed
 with `queue:resume`, a Rust one with `queue:continue`. Pausing needs a cache store the workers
 share, such as `database` or `redis`; with `array` or `memory` the command succeeds and no worker
 ever hears of it.
@@ -180,7 +202,20 @@ wident-polaris-connector = { git = "https://github.com/widentonline/wident-polar
 })
 ```
 
+A job tags the attempt it runs, so the dashboard finds every job about one order:
+
+```rust
+async fn handle(self, attempt: &laravel::queue::Attempt) -> laravel::Result<()> {
+    wident_polaris_connector::tag(attempt, [format!("Order:{}", self.order_id)]);
+    // ...
+}
+```
+
 ### Laravel on PHP
+
+A PHP job is tagged as Horizon tags it: by its own `tags()` method, or else by the Eloquent models
+it holds, as `App\Models\Order:42`. The tags travel in the job's payload, so the worker reports
+them without loading anything.
 
 Composer installs the package from
 [wident-polaris-laravel](https://github.com/widentonline/wident-polaris-laravel), a read-only copy
@@ -268,7 +303,25 @@ POLARIS_CONNECT_URL=               # where applications reach Polaris; APP_URL w
 POLARIS_KEEP_HOURS=168             # how long job attempts and queue snapshots are kept
 POLARIS_PROBE_SECONDS=5            # how often queue sizes are asked for
 POLARIS_SUPERVISE=true             # false: only show what the applications report
+
+POLARIS_NOTIFY_MAIL=ops@example.com          # who gets told when an application needs a look
+POLARIS_NOTIFY_SLACK=https://hooks.slack.com/services/...   # a Slack incoming webhook, too
+POLARIS_NOTIFY_REPEAT_MINUTES=60   # how often a problem that lasts is told again
+
+MAIL_MAILER=smtp                   # smtp, resend or ses; the MAIL_* of a Laravel app
+MAIL_HOST=smtp.example.com
+MAIL_PORT=587
+MAIL_ENCRYPTION=tls
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_FROM_ADDRESS=polaris@example.com
 ```
+
+**Notifications, as Horizon's `routeMailNotificationsTo` and `routeSlackNotificationsTo`.** Polaris
+checks every minute and tells of a job waiting past its `waits`, an application that stops
+answering, no worker running, or workers that keep exiting. A problem is told once it lasts two
+checks in a row, so a deploy's restart stays quiet; again every `POLARIS_NOTIFY_REPEAT_MINUTES`
+while it lasts; and once more when it is gone. Errors in the last hour show on the dashboard only.
 
 ```bash
 wident-polaris migrate --force
@@ -326,7 +379,9 @@ Open Polaris's address in a browser and sign in.
 - Picking one shows its dashboard, its workers with their memory and the last lines each wrote,
   and its queues with pause and resume.
 - **Jobs**, **Failed jobs**, **Metrics** and **Batches** search across all applications or one: by
-  job name, id or error text, outcome, queue and time range.
+  job name, id, tag or error text, outcome, queue and time range. A tag under a job finds every
+  job carrying it; silenced jobs show on their own when asked for. A batch with failures has a
+  button that retries them, and a queue one that clears it.
 
 The desktop app shows several Polaris servers, such as production and staging. In **Servers**,
 add Polaris's address with a token from `token:create`; the token stays in the system keychain

@@ -66,6 +66,7 @@ export function api(server: string | null) {
         history: (name: string, connection: string, queue: string, hours: number) =>
             call<QueuePoint[]>('GET', app(name, 'queues', connection, queue, 'history'), { hours }),
         pause: (name: string, connection: string, queue: string) => call<Done>('POST', app(name, 'queues', connection, queue, 'pause')),
+        clear: (name: string, connection: string, queue: string) => call<Done>('POST', app(name, 'queues', connection, queue, 'clear')),
         resume: (name: string, connection: string, queue: string) => call<Done>('POST', app(name, 'queues', connection, queue, 'continue')),
 
         jobs: (filters: JobFilters, page: number) => call<Page<JobRun>>('GET', ['jobs'], { ...filters, page }),
@@ -79,6 +80,7 @@ export function api(server: string | null) {
         forget: (name: string, id: number) => call<Done>('DELETE', app(name, 'failed', String(id))),
 
         batches: (name: string | null, search: string, page: number) => call<Page<Batch>>('GET', ['batches'], { app: name, search, page }),
+        retryBatch: (name: string, batchId: string) => call<Done>('POST', app(name, 'batches', batchId, 'retry')),
     };
 }
 
@@ -90,6 +92,10 @@ export type JobFilters = {
     connection?: string;
     queue?: string;
     outcome?: string;
+    /** One tag, whole, such as `App\Models\Order:42`. */
+    tag?: string;
+    /** Only the silenced runs, which the list otherwise leaves out. */
+    silenced?: boolean;
     hours?: number;
     per_page?: number;
 };

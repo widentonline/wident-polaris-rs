@@ -13,6 +13,7 @@ export type Focus = {
     queue?: string;
     search?: string;
     outcome?: string;
+    tag?: string;
 };
 
 export type Navigation = {

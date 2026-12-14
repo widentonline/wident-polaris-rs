@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
+import { message } from '../api/client';
 import type { Batch } from '../api/types/Batch';
-import { AppFilter, Card, Empty, ErrorNote, Pager, Refresh, SearchBox, Spinner, Td, Th, Title } from '../components/ui';
+import { AppFilter, Button, Card, Empty, ErrorNote, Pager, Refresh, SearchBox, Spinner, Td, Th, Title } from '../components/ui';
 import { ago, count, dateTime } from '../lib/format';
 import { useNavigation } from '../lib/navigation';
 import { useDebounced, usePoll } from '../lib/usePoll';
@@ -34,6 +35,19 @@ export function Batches() {
     const [page, setPage] = useState(1);
     const settled = useDebounced(search);
     const { data, error, loading, reload } = usePoll(() => api.batches(app || null, settled, page), [api, app, settled, page]);
+    const [busy, setBusy] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
+
+    const retry = (batch: Batch) => {
+        setBusy(batch.id);
+        api.retryBatch(batch.app, batch.id)
+            .then((done) => setNotice(done.message))
+            .catch((failure) => setNotice(message(failure)))
+            .finally(() => {
+                setBusy(null);
+                reload();
+            });
+    };
 
     return (
         <>
@@ -57,6 +71,7 @@ export function Batches() {
                 />
             </div>
             <ErrorNote error={error} />
+            {notice && <div className="rounded-md bg-sunk px-3 py-2">{notice}</div>}
             <Card>
                 {!data ? (
                     !error && <Spinner />
@@ -74,6 +89,9 @@ export function Batches() {
                                 <Th right>Pending</Th>
                                 <Th right>Failed</Th>
                                 <Th right>Created</Th>
+                                <Th>
+                                    <span className="sr-only">Actions</span>
+                                </Th>
                             </tr>
                         </thead>
                         <tbody>
@@ -99,6 +117,13 @@ export function Batches() {
                                     </Td>
                                     <Td right muted>
                                         <span title={dateTime(batch.created_at)}>{ago(batch.created_at)}</span>
+                                    </Td>
+                                    <Td right>
+                                        {batch.failed_jobs > 0 && (
+                                            <Button onClick={() => retry(batch)} disabled={busy === batch.id} title="Puts the batch's failed jobs back on their queues">
+                                                Retry failed
+                                            </Button>
+                                        )}
                                     </Td>
                                 </tr>
                             ))}

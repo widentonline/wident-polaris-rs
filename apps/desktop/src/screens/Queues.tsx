@@ -1,4 +1,4 @@
-import { Pause, PauseCircle, Play } from 'lucide-react';
+import { Eraser, Pause, PauseCircle, Play } from 'lucide-react';
 import { useState } from 'react';
 
 import { message } from '../api/client';
@@ -7,6 +7,7 @@ import { QueueHistoryChart } from '../components/charts';
 import { Button, Card, Empty, ErrorNote, HOURS_OPTIONS, Refresh, SearchBox, Select, Spinner, Td, Th, Title } from '../components/ui';
 import { count, duration } from '../lib/format';
 import { useNavigation } from '../lib/navigation';
+import { useConfirm } from '../lib/useConfirm';
 import { useDebounced, usePoll } from '../lib/usePoll';
 
 const key = (queue: { connection: string; queue: string }) => `${queue.connection}:${queue.queue}`;
@@ -96,7 +97,8 @@ export function Queues({ app }: { app: string }) {
 
     const current = queues.data?.find((queue) => selected && key(queue) === key(selected));
 
-    const act = (action: 'pause' | 'resume') => {
+    const [armed, ask] = useConfirm();
+    const act = (action: 'pause' | 'resume' | 'clear') => {
         if (!selected) return;
         setBusy(true);
         api[action](app, selected.connection, selected.queue)
@@ -143,6 +145,9 @@ export function Queues({ app }: { app: string }) {
                                     <Pause size={14} /> Pause
                                 </Button>
                             )}
+                            <Button tone="danger" onClick={() => ask('clear', () => act('clear'))} disabled={busy} title="Deletes every job waiting on this queue">
+                                <Eraser size={14} /> {armed === 'clear' ? 'Click again to clear' : 'Clear'}
+                            </Button>
                         </>
                     }
                 >
@@ -153,7 +158,7 @@ export function Queues({ app }: { app: string }) {
                     </div>
                 </Card>
             ) : (
-                <p className="text-ink-2">Pick a queue to see its history and to pause it.</p>
+                <p className="text-ink-2">Pick a queue to see its history, to pause it or to clear it.</p>
             )}
         </>
     );

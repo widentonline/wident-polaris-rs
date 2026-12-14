@@ -76,6 +76,27 @@ export function Select<T extends string | number>({ value, onChange, options, la
     );
 }
 
+/** A job's tag: a button that finds the jobs carrying it, or a plain chip. */
+export function Tag({ tag, onPick }: { tag: string; onPick?: (tag: string) => void }) {
+    const style = 'inline-flex max-w-full items-center truncate rounded border border-hairline bg-sunk px-1.5 text-xs text-ink-2';
+
+    return onPick ? (
+        <button
+            type="button"
+            title={`Find the jobs tagged ${tag}`}
+            className={`${style} hover:border-accent hover:text-accent`}
+            onClick={(event) => {
+                event.stopPropagation();
+                onPick(tag);
+            }}
+        >
+            {tag}
+        </button>
+    ) : (
+        <span className={style}>{tag}</span>
+    );
+}
+
 export function Button({ children, onClick, tone = 'plain', disabled, title }: { children: ReactNode; onClick: () => void; tone?: 'plain' | 'primary' | 'danger'; disabled?: boolean; title?: string }) {
     const tones = {
         plain: 'border-hairline bg-surface hover:bg-sunk',

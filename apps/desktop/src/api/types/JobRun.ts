@@ -13,4 +13,13 @@ job_id: string, name: string, connection: string, queue: string, attempt: number
  * The error of the attempt that failed the job for good. A retried attempt carries none:
  * the worker does not report it.
  */
-error: string | null, finished_at: number, };
+error: string | null, finished_at: number, 
+/**
+ * What the job is about, as its connector tagged it.
+ */
+tags: Array<string>, 
+/**
+ * A run that succeeded of a job `polaris.toml` silences: kept, and left out of the list
+ * unless asked for.
+ */
+silenced: boolean, };

@@ -78,7 +78,12 @@ tries = 3
 [[workers]]
 name = "default"
 queues = ["high", "default"]
-processes = 2
+balance = "auto"         # each queue its own processes, out of max_processes, as Horizon's balance
+processes = 1
+max_processes = 6
+backoff = [1, 5, 10]     # rest, sleep, force and nice are there too
+
+silenced = ["App\\Jobs\\Heartbeat"]   # its successes stay out of the Jobs list
 ```
 
 Polaris runs each pool as `php artisan queue:work`, with the PHP binary that ran
@@ -132,7 +137,12 @@ application, though every setting in it is read from the `.env`.
 ## What it sends
 
 Each attempt of each job: its id, name, connection, queue, attempt number, outcome (succeeded,
-released, retrying or failed), duration and, when it failed, the error. Not the payload. Failed
+released, retrying or failed), duration, its tags and, when it failed, the error. Not the payload.
+
+**Tags, as Horizon's.** When a job is dispatched, the package reads its `tags()` method, or else the
+Eloquent models it holds, as `App\Models\Order:42`, and puts them in the job's payload; the
+worker sends them with each attempt. Polaris finds every job about one order from them. A queued
+mailable, notification, broadcast event or listener is tagged by what it wraps. Failed
 jobs stay in the application's own `failed_jobs` table; Polaris copies them, payload included,
 with `polaris:sync` once a minute, so retry and forget act on the application's table and not on a
 copy.

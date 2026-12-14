@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import type { JobRun } from '../api/types/JobRun';
-import { AppFilter, Card, Code, Drawer, Empty, ErrorNote, Field, HOURS_OPTIONS, JobName, OUTCOME_OPTIONS, OutcomeBadge, Pager, Refresh, SearchBox, Select, Spinner, Td, Th, Title } from '../components/ui';
+import { AppFilter, Card, Code, Drawer, Empty, ErrorNote, Field, HOURS_OPTIONS, JobName, OUTCOME_OPTIONS, OutcomeBadge, Pager, Refresh, SearchBox, Select, Spinner, Tag, Td, Th, Title } from '../components/ui';
 import { ago, count, dateTime, duration } from '../lib/format';
 import { useNavigation } from '../lib/navigation';
 import { useDebounced, usePoll } from '../lib/usePoll';
@@ -24,6 +24,8 @@ export function Jobs() {
     const [app, setApp] = useState(picked ?? '');
     const [search, setSearch] = useState(focus.search ?? '');
     const [outcome, setOutcome] = useState(focus.outcome ?? '');
+    const [tag, setTag] = useState(focus.tag ?? '');
+    const [silenced, setSilenced] = useState<'' | 'silenced'>('');
     const [hours, setHours] = useState(24);
     const [queue, setQueue] = useState(focus.connection && focus.queue ? `${focus.connection}:${focus.queue}` : '');
     const [page, setPage] = useState(1);
@@ -33,8 +35,8 @@ export function Jobs() {
     const [connectionName, queueName] = splitQueue(queue);
 
     const { data, error, loading, reload } = usePoll(
-        () => api.jobs({ app, search: settled, outcome, hours, connection: connectionName, queue: queueName, per_page: 50 }, page),
-        [api, app, settled, outcome, hours, queue, page],
+        () => api.jobs({ app, search: settled, outcome, tag, silenced: silenced === 'silenced' || undefined, hours, connection: connectionName, queue: queueName, per_page: 50 }, page),
+        [api, app, settled, outcome, tag, silenced, hours, queue, page],
     );
     const filter = <T,>(set: (value: T) => void) => (value: T) => {
         set(value);
@@ -45,7 +47,7 @@ export function Jobs() {
         <>
             <Title actions={<Refresh loading={loading} onClick={reload} />}>Jobs</Title>
             <div className="flex flex-wrap gap-2">
-                <SearchBox value={search} onChange={filter(setSearch)} placeholder="Find by job, job ID or error" />
+                <SearchBox value={search} onChange={filter(setSearch)} placeholder="Find by job, job ID, tag or error" />
                 <AppFilter
                     value={app}
                     apps={apps}
@@ -57,6 +59,21 @@ export function Jobs() {
                 <Select label="Outcome" value={outcome} onChange={filter(setOutcome)} options={OUTCOME_OPTIONS} />
                 {app && <Select label="Queue" value={queue} onChange={filter(setQueue)} options={queues.some(([value]) => value === queue) ? queues : [...queues, [queue, queue]]} />}
                 <Select label="Period" value={hours} onChange={filter(setHours)} options={HOURS_OPTIONS} />
+                <Select
+                    label="Silenced jobs"
+                    value={silenced}
+                    onChange={filter(setSilenced)}
+                    options={[
+                        ['', 'Without silenced jobs'],
+                        ['silenced', 'Silenced jobs only'],
+                    ]}
+                />
+                {tag && (
+                    <button type="button" title="Show every tag" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent px-2 text-accent" onClick={() => filter(setTag)('')}>
+                        Tag: <span className="max-w-64 truncate font-medium">{tag}</span>
+                        <span aria-hidden>×</span>
+                    </button>
+                )}
             </div>
             <ErrorNote error={error} />
             <Card>
@@ -68,11 +85,11 @@ export function Jobs() {
                     <table className="w-full table-fixed">
                         <thead className="border-b border-hairline">
                             <tr>
-                                <Th className="w-[44%]">Job</Th>
+                                <Th className={app ? 'w-[44%]' : 'w-[34%]'}>Job</Th>
                                 <Th className="w-32">
                                     <span className="sr-only">Outcome</span>
                                 </Th>
-                                {!app && <Th className="w-32">Application</Th>}
+                                {!app && <Th className="w-28">Application</Th>}
                                 <Th>Queue</Th>
                                 <Th right className="w-16">
                                     Try
@@ -91,6 +108,13 @@ export function Jobs() {
                                     <Td>
                                         <div className="flex min-w-0 flex-col">
                                             <JobName name={run.name} />
+                                            {run.tags.length > 0 && (
+                                                <span className="mt-0.5 flex flex-wrap gap-1">
+                                                    {run.tags.map((name) => (
+                                                        <Tag key={name} tag={name} onPick={filter(setTag)} />
+                                                    ))}
+                                                </span>
+                                            )}
                                             {run.error && <span className="truncate text-critical">{run.error.split('\n')[0]}</span>}
                                         </div>
                                     </Td>
@@ -168,6 +192,15 @@ export function JobDrawer({ app, jobId, onClose }: { app: string; jobId: string;
                             </Field>
                         )}
                         <Field label="Attempts">{count(data.attempts.length)}</Field>
+                        {first && first.tags.length > 0 && (
+                            <Field label="Tags">
+                                <span className="flex flex-wrap gap-1">
+                                    {first.tags.map((name) => (
+                                        <Tag key={name} tag={name} onPick={(picked) => go('jobs', { tag: picked }, null)} />
+                                    ))}
+                                </span>
+                            </Field>
+                        )}
                     </dl>
                     <section>
                         <h3 className="mb-1 font-semibold">Attempts</h3>

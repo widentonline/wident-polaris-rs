@@ -15,6 +15,11 @@ RUST_LOG = "info"
 "redis:mail" = 60
 default = 600
 
+# Jobs whose runs that succeed stay out of the dashboard's Jobs list, as Horizon's `silenced`:
+# by name, or by a tag they carry. Their failures still show.
+silenced = ["App\\Jobs\\Heartbeat"]
+silenced_tags = ["noisy"]
+
 # Seconds Polaris keeps the job runs: POLARIS_KEEP_HOURS when unset.
 [keep]
 completed = 3600             # runs that succeeded
@@ -32,6 +37,11 @@ concurrency = 4              # Rust only: jobs each process runs at once
 processes = 1                # always running
 max_processes = 4            # at most, while jobs wait
 scale_after_wait = 30        # seconds the oldest job waits before another process starts
+scale_by = "wait"            # or "size": grow while more than scale_after_jobs wait per job slot
+scale_after_jobs = 4
+balance = "auto"             # or "simple": processes of their own for each queue, as Horizon's
+sleep = 3                    # seconds an idle worker waits before asking again
+nice = 10                    # 0 to 19: yield the CPU to the web requests
 max_jobs = 1000              # a process is replaced after this many jobs
 max_time = 3600              # ... or after this many seconds
 memory = 512                 # ... or past this many megabytes, once its jobs are done
@@ -40,6 +50,9 @@ stop_timeout = 300           # seconds a stopping process gets to finish its job
 # PHP only, as `queue:work` takes them; a Laravel Rust job sets its own.
 # timeout = 60
 # tries = 3
+# rest = 0                   # seconds between two jobs
+# backoff = [1, 5, 10]       # seconds before each retry of a job that threw
+# force = false              # work while the application is down for maintenance
 
 # What changes when the application's APP_ENV is `production`: a key here replaces the one above,
 # and `workers.<name>` changes only the settings it names for that worker.
