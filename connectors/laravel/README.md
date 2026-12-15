@@ -169,7 +169,7 @@ exists.
 
 ## Status
 
-v0.2.1. Tested on Laravel 13 with the `database` queue driver, against a running Polaris. Not on Packagist yet.
+v0.2.2. Tested on Laravel 13 with the `database` queue driver, against a running Polaris. Not on Packagist yet.
 
 ## License
 

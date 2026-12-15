@@ -18,7 +18,7 @@ export function Failed() {
     const [page, setPage] = useState(1);
     const [open, setOpen] = useState<FailedJob>();
     const [notice, setNotice] = useState<string>();
-    const [armed, ask] = useConfirm();
+    const { dialog, ask } = useConfirm();
     const settled = useDebounced(search);
     const queues = useQueueOptions(app);
     const [connectionName, queueName] = splitQueue(queue);
@@ -28,21 +28,37 @@ export function Failed() {
         [api, app, settled, queue, page],
     );
 
-    const run = (action: Promise<{ message: string }>) =>
-        action
+    const run = (action: Promise<{ message: string }>, doing: string) => {
+        setNotice(doing);
+        return action
             .then((done) => setNotice(done.message))
             .catch((failure) => setNotice(message(failure)))
             .finally(reload);
+    };
 
     return (
         <>
+            {dialog}
             <Title
                 actions={
                     <>
                         <Refresh loading={loading} onClick={reload} />
                         {app && (
-                            <Button onClick={() => ask('all', () => run(api.retryAll(app)))} disabled={!data || data.total === 0}>
-                                <RotateCcw size={14} /> {armed === 'all' ? `Click again to retry all of ${app}'s` : 'Retry all'}
+                            <Button
+                                onClick={() =>
+                                    ask(
+                                        {
+                                            title: `Retry all of ${app}'s failed jobs?`,
+                                            body: `Each of the ${data?.total ?? 0} goes back on its queue and leaves this list.`,
+                                            confirm: 'Retry all',
+                                            tone: 'primary',
+                                        },
+                                        () => run(api.retryAll(app), `Retrying all of ${app}'s failed jobs…`),
+                                    )
+                                }
+                                disabled={!data || data.total === 0}
+                            >
+                                <RotateCcw size={14} /> Retry all
                             </Button>
                         )}
                     </>
@@ -124,15 +140,15 @@ export function Failed() {
                                     </Td>
                                     <Td right>
                                         <span className="inline-flex gap-1" onClick={(event) => event.stopPropagation()}>
-                                            <button type="button" className="rounded p-1.5 text-ink-2 hover:bg-surface hover:text-ink" title="Retry" aria-label="Retry" onClick={() => run(api.retry(job.app, job.id))}>
+                                            <button type="button" className="rounded p-1.5 text-ink-2 hover:bg-surface hover:text-ink" title="Retry" aria-label="Retry" onClick={() => run(api.retry(job.app, job.id), `Retrying ${shortName(job.name)}…`)}>
                                                 <RotateCcw size={14} />
                                             </button>
                                             <button
                                                 type="button"
-                                                className={`rounded p-1.5 hover:bg-surface ${armed === `forget:${job.app}:${job.id}` ? 'text-critical' : 'text-ink-2 hover:text-critical'}`}
-                                                title={armed === `forget:${job.app}:${job.id}` ? 'Click again to forget it' : 'Forget'}
+                                                className="rounded p-1.5 text-ink-2 hover:bg-surface hover:text-critical"
+                                                title="Forget"
                                                 aria-label="Forget"
-                                                onClick={() => ask(`forget:${job.app}:${job.id}`, () => run(api.forget(job.app, job.id)))}
+                                                onClick={() => ask(forgetQuestion(job), () => run(api.forget(job.app, job.id), `Forgetting ${shortName(job.name)}…`))}
                                             >
                                                 <Trash2 size={14} />
                                             </button>
@@ -150,9 +166,9 @@ export function Failed() {
                     app={open.app}
                     id={open.id}
                     onClose={() => setOpen(undefined)}
-                    onDone={(action) => {
+                    onDone={(action, doing) => {
                         setOpen(undefined);
-                        run(action);
+                        run(action, doing);
                     }}
                 />
             )}
@@ -160,24 +176,26 @@ export function Failed() {
     );
 }
 
-function FailedDrawer({ app, id, onClose, onDone }: { app: string; id: number; onClose: () => void; onDone: (action: Promise<{ message: string }>) => void }) {
+function FailedDrawer({ app, id, onClose, onDone }: { app: string; id: number; onClose: () => void; onDone: (action: Promise<{ message: string }>, doing: string) => void }) {
     const { api } = useNavigation();
     const { data, error } = usePoll(() => api.failedJob(app, id), [api, app, id], null);
-    const [armed, ask] = useConfirm();
+    const { dialog, ask } = useConfirm();
 
     return (
-        <Drawer title={data ? <JobName name={data.name} /> : 'Failed job'} onClose={onClose}>
+        <>
+            {dialog}
+            <Drawer title={data ? <JobName name={data.name} /> : 'Failed job'} onClose={onClose}>
             <ErrorNote error={error} />
             {!data ? (
                 !error && <Spinner />
             ) : (
                 <div className="space-y-5">
                     <div className="flex gap-2">
-                        <Button tone="primary" onClick={() => onDone(api.retry(app, data.id))}>
+                        <Button tone="primary" onClick={() => onDone(api.retry(app, data.id), `Retrying ${shortName(data.name)}…`)}>
                             <RotateCcw size={14} /> Retry
                         </Button>
-                        <Button tone="danger" onClick={() => ask('forget', () => onDone(api.forget(app, data.id)))}>
-                            <Trash2 size={14} /> {armed === 'forget' ? 'Click again to forget it' : 'Forget'}
+                        <Button tone="danger" onClick={() => ask(forgetQuestion({ app, name: data.name }), () => onDone(api.forget(app, data.id), `Forgetting ${shortName(data.name)}…`))}>
+                            <Trash2 size={14} /> Forget
                         </Button>
                     </div>
                     <dl>
@@ -201,5 +219,19 @@ function FailedDrawer({ app, id, onClose, onDone }: { app: string; id: number; o
                 </div>
             )}
         </Drawer>
+        </>
     );
+}
+
+/** The class name without its namespace. */
+function shortName(name: string): string {
+    return name.split('\\').pop() ?? name;
+}
+
+function forgetQuestion(job: { app: string; name: string }) {
+    return {
+        title: `Forget ${shortName(job.name)}?`,
+        body: `It leaves ${job.app}'s failed jobs for good and cannot be retried afterwards.`,
+        confirm: 'Forget',
+    };
 }

@@ -4284,7 +4284,7 @@ dependencies = [
 
 [[package]]
 name = "wident-polaris"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "futures",
@@ -4303,7 +4303,7 @@ dependencies = [
 
 [[package]]
 name = "wident-polaris-api"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4312,7 +4312,7 @@ dependencies = [
 
 [[package]]
 name = "wident-polaris-connector"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "laravel-rust",
  "serde",

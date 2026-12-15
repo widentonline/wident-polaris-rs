@@ -198,7 +198,7 @@ Polaris is down: it keeps the attempts and sends them once Polaris answers.
 
 ```toml
 # Cargo.toml
-wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.2.1" }
+wident-polaris-connector = { git = "https://github.com/widentonline/wident-polaris-rs", tag = "v0.2.2" }
 ```
 
 ```rust
@@ -293,7 +293,7 @@ for Linux, `arm64` and `x86_64` (glibc 2.34 or newer: Debian 12, Ubuntu 22.04 an
 file with the dashboard inside: the server needs no Rust, no Node and no build tools.
 
 ```bash
-V=v0.2.1; A=$(uname -m | sed 's/aarch64/arm64/')
+V=v0.2.2; A=$(uname -m | sed 's/aarch64/arm64/')
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/wident-polaris-$V-linux-$A.tar.gz
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -320,7 +320,7 @@ To update, from Polaris's folder:
 ```bash
 ./wident-polaris update            # shows the newest release's notes and asks before changing anything
 ./wident-polaris update --check    # only shows them
-./wident-polaris update --version=v0.2.1
+./wident-polaris update --version=v0.2.2
 ```
 
 It shows the release notes and their link on GitHub, warns when the release is a new minor
@@ -333,7 +333,7 @@ the jobs they are on. `--force` skips the question, for scripts.
 To build it yourself instead:
 
 ```bash
-git clone --branch v0.2.1 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
+git clone --branch v0.2.2 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
 cd apps/desktop && npm ci && npm run build && cd ../..
 cargo build --release -p wident-polaris
 ```
@@ -588,7 +588,7 @@ what to change when it does.
 
 ## Status
 
-v0.2.1, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications, on SQLite and MySQL. Each release carries Linux binaries; not published to crates.io or Packagist.
+v0.2.2, in use on our own servers. The core, both connectors and the dashboard are implemented and tested end to end with Rust and PHP applications, on SQLite and MySQL. Each release carries Linux binaries; not published to crates.io or Packagist.
 
 ## License
 

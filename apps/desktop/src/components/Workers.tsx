@@ -24,22 +24,38 @@ export function Workers({
     busy: boolean;
 }) {
     const [open, setOpen] = useState<string>();
-    const [armed, ask] = useConfirm();
+    const { dialog, ask } = useConfirm();
 
     return (
         <Card
             title="Workers"
             actions={
                 <div className="flex gap-2">
-                    <Button onClick={() => ask('restart', onRestart)} disabled={busy} title="Each worker finishes its jobs, and a fresh one starts on the code in place">
-                        <RotateCw size={14} /> {armed === 'restart' ? 'Click again to restart them' : 'Restart workers'}
+                    {dialog}
+                    <Button
+                        onClick={() =>
+                            ask({ title: 'Restart the workers?', body: 'Each worker finishes its jobs, and a fresh one starts on the code in place.', confirm: 'Restart', tone: 'primary' }, onRestart)
+                        }
+                        disabled={busy}
+                        title="Each worker finishes its jobs, and a fresh one starts on the code in place"
+                    >
+                        <RotateCw size={14} /> Restart workers
                     </Button>
                     <Button
-                        onClick={() => ask('remove', onRemove)}
+                        onClick={() =>
+                            ask(
+                                {
+                                    title: 'Remove this application from Polaris?',
+                                    body: "Its workers finish their jobs and stop. The application's next deploy brings it back.",
+                                    confirm: 'Remove',
+                                },
+                                onRemove,
+                            )
+                        }
                         disabled={busy}
                         title="The workers finish their jobs and stop. The application's next deploy brings it back."
                     >
-                        <LogOut size={14} /> {armed === 'remove' ? 'Click again to remove it' : 'Remove from Polaris'}
+                        <LogOut size={14} /> Remove from Polaris
                     </Button>
                 </div>
             }

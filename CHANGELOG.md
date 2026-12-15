@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
+### Changed
+
+- **The dashboard asks before it acts.** Forgetting a failed job, retrying all of them,
+  clearing a queue, restarting or removing an application's workers and removing a server
+  each open a dialog that says what will happen, with Cancel and the action itself. Before,
+  the first click only armed the button and a second one within three seconds confirmed,
+  which looked like nothing happened. While the action runs, the page says so, and then
+  shows Polaris's answer.
+
 ## [0.2.1] - 2026-12-15
 
 ### Fixed
@@ -100,7 +111,8 @@ application on it, Rust and PHP alike, in place of a Horizon installed in each.
 - **Desktop app** for macOS, Windows and Linux, which reads several Polaris servers with tokens kept
   in the system keychain.
 
-[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.0...v0.1.1

@@ -25,7 +25,7 @@ export function Servers({ list, onChange, onOpen }: { list: Server[]; onChange: 
     const [error, setError] = useState<string>();
     const [checked, setChecked] = useState<string>();
     const [busy, setBusy] = useState(false);
-    const [armed, ask] = useConfirm();
+    const { dialog, ask } = useConfirm();
 
     const edit = (next: Draft | null) => {
         setDraft(next);
@@ -62,6 +62,7 @@ export function Servers({ list, onChange, onOpen }: { list: Server[]; onChange: 
 
     return (
         <div className="mx-auto max-w-3xl space-y-4 p-6">
+            {dialog}
             <Title
                 actions={
                     !draft && (
@@ -89,7 +90,7 @@ export function Servers({ list, onChange, onOpen }: { list: Server[]; onChange: 
                                     <Button
                                         tone="danger"
                                         onClick={() =>
-                                            ask(server.id, () =>
+                                            ask({ title: `Remove ${server.name}?`, body: 'This app forgets the server and its token. Polaris itself keeps running.', confirm: 'Remove' }, () =>
                                                 servers
                                                     .delete(server.id)
                                                     .then(onChange)
@@ -97,7 +98,7 @@ export function Servers({ list, onChange, onOpen }: { list: Server[]; onChange: 
                                             )
                                         }
                                     >
-                                        <Trash2 size={14} /> {armed === server.id ? 'Click again to remove' : 'Remove'}
+                                        <Trash2 size={14} /> Remove
                                     </Button>
                                 </div>
                             </li>

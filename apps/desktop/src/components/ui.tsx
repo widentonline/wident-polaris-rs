@@ -232,6 +232,57 @@ export function Drawer({ title, onClose, children }: { title: ReactNode; onClose
     );
 }
 
+/** A question over the whole window, answered by a button or by Escape and Enter. */
+export function ConfirmDialog({
+    title,
+    body,
+    confirm,
+    tone = 'danger',
+    onConfirm,
+    onCancel,
+}: {
+    title: string;
+    body?: ReactNode;
+    confirm: string;
+    tone?: 'primary' | 'danger';
+    onConfirm: () => void;
+    onCancel: () => void;
+}) {
+    const tones = {
+        primary: 'bg-accent text-white hover:opacity-90',
+        danger: 'bg-critical text-white hover:opacity-90',
+    };
+
+    return (
+        <div
+            className="fixed inset-0 z-30 flex items-center justify-center bg-black/30 p-4"
+            onClick={onCancel}
+            onKeyDown={(event) => {
+                if (event.key === 'Escape') onCancel();
+            }}
+        >
+            <div
+                className="w-[min(440px,100%)] rounded-lg border border-hairline bg-surface p-5 shadow-2xl"
+                onClick={(event) => event.stopPropagation()}
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="confirm-title"
+            >
+                <h2 id="confirm-title" className="text-[15px] font-semibold">
+                    {title}
+                </h2>
+                {body && <div className="mt-2 text-ink-2">{body}</div>}
+                <div className="mt-5 flex justify-end gap-2">
+                    <Button onClick={onCancel}>Cancel</Button>
+                    <button type="button" autoFocus onClick={onConfirm} className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 font-medium ${tones[tone]}`}>
+                        {confirm}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
     return (
         <div className="grid grid-cols-[140px_1fr] gap-3 py-1.5">

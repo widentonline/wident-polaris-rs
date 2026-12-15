@@ -97,7 +97,7 @@ export function Queues({ app }: { app: string }) {
 
     const current = queues.data?.find((queue) => selected && key(queue) === key(selected));
 
-    const [armed, ask] = useConfirm();
+    const { dialog, ask } = useConfirm();
     const act = (action: 'pause' | 'resume' | 'clear') => {
         if (!selected) return;
         setBusy(true);
@@ -112,6 +112,7 @@ export function Queues({ app }: { app: string }) {
 
     return (
         <>
+            {dialog}
             <Title actions={<Refresh loading={queues.loading} onClick={queues.reload} />}>Queues of {app}</Title>
             <div className="flex gap-2">
                 <SearchBox value={search} onChange={setSearch} placeholder="Find a queue or connection" />
@@ -145,8 +146,10 @@ export function Queues({ app }: { app: string }) {
                                     <Pause size={14} /> Pause
                                 </Button>
                             )}
-                            <Button tone="danger" onClick={() => ask('clear', () => act('clear'))} disabled={busy} title="Deletes every job waiting on this queue">
-                                <Eraser size={14} /> {armed === 'clear' ? 'Click again to clear' : 'Clear'}
+                            <Button tone="danger" onClick={() =>
+                                    ask({ title: `Clear ${selected.queue}?`, body: `Every job waiting on ${selected.queue} is deleted and never runs.`, confirm: 'Clear' }, () => act('clear'))
+                                } disabled={busy} title="Deletes every job waiting on this queue">
+                                <Eraser size={14} /> Clear
                             </Button>
                         </>
                     }
