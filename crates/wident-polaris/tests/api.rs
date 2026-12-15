@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use wident_polaris::api::connector::{APP_HEADER, DEPLOYED_PATH, EVENTS_PATH, LEAVE_PATH};
 use wident_polaris::api::{self, Health, Outcome, Page};
 use wident_polaris::fleet::Fleet;
-use wident_polaris::models::{App, JobRun};
+use wident_polaris::models::{App, FailedJob, JobRun};
 use wident_polaris::probes::Probes;
 use wident_polaris::supervisor::Supervisor;
 
@@ -287,6 +287,37 @@ async fn copies_the_failed_jobs_and_retries_one_through_the_application(app: App
     assert!(common::ran("shop", &["queue:forget", "job-7"]));
 
     app.post("/api/apps/blog/failed/7/retry")
+        .token(&token)
+        .await
+        .assert_status(404);
+
+    // A copy of a job the application no longer has: forgetting it brings the copy up to date.
+    laravel::model::create!(FailedJob {
+        app: "shop",
+        failed_id: 8_u64,
+        name: "App\\Jobs\\ChargeCard",
+        job_id: "job-gone",
+        connection: "database",
+        queue: "default",
+        payload: "{}",
+        error: "The card was declined.",
+        failed_at: laravel::now().timestamp(),
+    })
+    .await
+    .expect("a stale copy");
+    let done: api::Done = read(
+        app.delete("/api/apps/shop/failed/8")
+            .token(&token)
+            .await
+            .assert_ok()
+            .json(),
+    );
+    assert!(
+        done.message.contains("no longer among the failed jobs"),
+        "{}",
+        done.message
+    );
+    app.get("/api/apps/shop/failed/8")
         .token(&token)
         .await
         .assert_status(404);

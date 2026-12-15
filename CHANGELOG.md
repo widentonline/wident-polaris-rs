@@ -6,6 +6,16 @@ versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-15
+
+### Fixed
+
+- **Forget and retry on a job the application no longer has.** When a failed job was retried,
+  forgotten or pruned in the application since Polaris last copied its failed jobs, the
+  dashboard's forget and retry failed with `No failed job matches the ID`, and the stale copy
+  stayed in the list. Polaris now copies again, and once the job is gone from the copy too,
+  answers that it is no longer among the failed jobs.
+
 ## [0.2.0] - 2026-12-15
 
 One Polaris for every site on a server: it runs as a user of its own, and each application's
@@ -90,7 +100,8 @@ application on it, Rust and PHP alike, in place of a Horizon installed in each.
 - **Desktop app** for macOS, Windows and Linux, which reads several Polaris servers with tokens kept
   in the system keychain.
 
-[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/widentonline/wident-polaris-rs/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/widentonline/wident-polaris-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/widentonline/wident-polaris-rs/releases/tag/v0.1.0

@@ -40,6 +40,10 @@ impl AppRunner for FakeRunner {
         if app.name == "blog" {
             return Err(laravel::Error::msg("connection refused"));
         }
+        // A failed job the application has already let go of, and Polaris's copy has not.
+        if arguments.get(1).is_some_and(|id| id == "job-gone") {
+            return Err(laravel::Error::msg("No failed job matches the ID [job-gone]."));
+        }
 
         let answer = match arguments.first().map(String::as_str) {
             Some("polaris:probe") => json!({

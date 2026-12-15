@@ -67,6 +67,15 @@ async fn find_failed(app: &AppConfig, id: u64) -> laravel::Result<FailedJob> {
         .ok_or_else(|| laravel::abort(404))
 }
 
+/// Whether Polaris's copy still holds the failed job.
+async fn still_failed(app: &AppConfig, id: u64) -> laravel::Result<bool> {
+    Ok(FailedJob::query()
+        .filter(FailedJob::app.eq(&app.name) & FailedJob::failed_id.eq(id))
+        .first()
+        .await?
+        .is_some())
+}
+
 /// One failed job, with its whole error and payload.
 pub async fn show(
     Params((app, id)): Params<(String, u64)>,
@@ -81,13 +90,31 @@ pub async fn show(
 /// jobs again so the list shows the change.
 /// The framework's commands report on stderr, which Polaris does not show, so the answer says
 /// what was done in its own words.
+///
+/// When the command fails for one job because the application no longer has it (retried, forgotten
+/// or pruned there since the last copy), the copy is what is out of date: Polaris copies again, and
+/// once the job is gone from the copy too, the answer says so instead of an error.
 async fn run(
     app: &AppConfig,
     runner: &dyn AppRunner,
     arguments: Vec<String>,
     done: String,
+    job: Option<&FailedJob>,
 ) -> laravel::Result<Json<api::Done>> {
-    runner.run(app, arguments).await?;
+    if let Err(error) = runner.run(app, arguments).await {
+        let Some(job) = job else {
+            return Err(error);
+        };
+        if upkeep::sync(app, runner).await.is_err() || still_failed(app, job.failed_id).await? {
+            return Err(error);
+        }
+        return Ok(Json(api::Done {
+            message: format!(
+                "{} is no longer among the failed jobs of {}: it was retried or forgotten there.",
+                job.name, app.name
+            ),
+        }));
+    }
     if let Err(error) = upkeep::sync(app, runner).await {
         tracing::warn!(target: "wident_polaris", app = %app.name, %error, "Could not sync after a change to the failed jobs");
     }
@@ -106,7 +133,8 @@ pub async fn retry(
 
     let done = format!("{} of {} is back on its queue.", job.name, app.name);
 
-    run(&app, &*runner, vec!["queue:retry".to_owned(), job.job_id], done).await
+    let arguments = vec!["queue:retry".to_owned(), job.job_id.clone()];
+    run(&app, &*runner, arguments, done, Some(&job)).await
 }
 
 /// Pushes every failed job of the application back onto its queue.
@@ -119,7 +147,14 @@ pub async fn retry_all(
 
     let done = format!("Every failed job of {} is back on its queue.", app.name);
 
-    run(&app, &*runner, vec!["queue:retry".to_owned(), "all".to_owned()], done).await
+    run(
+        &app,
+        &*runner,
+        vec!["queue:retry".to_owned(), "all".to_owned()],
+        done,
+        None,
+    )
+    .await
 }
 
 /// Deletes the failed job without running it again, through the application's `queue:forget`.
@@ -133,5 +168,6 @@ pub async fn forget(
 
     let done = format!("{} of {} is forgotten.", job.name, app.name);
 
-    run(&app, &*runner, vec!["queue:forget".to_owned(), job.job_id], done).await
+    let arguments = vec!["queue:forget".to_owned(), job.job_id.clone()];
+    run(&app, &*runner, arguments, done, Some(&job)).await
 }
