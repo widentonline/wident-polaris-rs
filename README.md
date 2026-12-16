@@ -225,8 +225,8 @@ them without loading anything.
 
 Composer installs the package from
 [wident-polaris-laravel](https://github.com/widentonline/wident-polaris-laravel), a read-only copy
-of `connectors/laravel` that [`split-laravel.yml`](.github/workflows/split-laravel.yml) pushes on
-each push to `main` and each `v*` tag. Composer reads a package only at the root of a repository,
+of `connectors/laravel`, pushed there with each release
+(`git subtree split --prefix=connectors/laravel`, tagged with the same version). Composer reads a package only at the root of a repository,
 which is the whole reason that copy exists. **Work on the connector here, never there**: a commit
 made in the copy is overwritten by the next push.
 
@@ -250,18 +250,20 @@ the new code against the old schema.
 
 **Laravel Rust:**
 
+The binary comes built (in CI, or on a workstation into a deploy branch); building a release on the
+production server takes memory away from the sites on it.
+
 ```bash
 cd $FORGE_SITE_PATH
 
-cargo build --release
-./target/release/app migrate --force
+./app migrate --force
 
 # Registers the application on its first deploy, updates it on every later one,
 # and restarts its workers on the new binary and the new polaris.toml.
 # A refusal (a folder outside POLARIS_ALLOWED_DIRS, a bad polaris.toml, a wrong
 # key) exits non-zero, so the deploy is reported as failed rather than looking
 # finished while the old workers go on running.
-./target/release/app polaris:deployed
+./app polaris:deployed
 ```
 
 **PHP**, where it takes the place of `horizon:terminate`:
@@ -277,6 +279,9 @@ $FORGE_PHP artisan migrate --force
 $FORGE_PHP artisan polaris:deployed
 ```
 
+Leave the line bare: `2>/dev/null || true` after it hides a refusal, and the old workers go on
+running the old code while the deploy reports success.
+
 On Forge's zero-downtime deploys the script runs in the new release before `current` is switched.
 Polaris records the folder the command ran in, so the workers start in that release and the
 next deploy moves them. Turn off Forge's _Restarting Laravel Horizon workers_ phase and remove the
@@ -286,65 +291,150 @@ twice as often as anyone planned.
 `polaris:leave`, or **Remove from Polaris** on the application's dashboard, takes an application
 off: its workers finish their jobs and stop. The next `polaris:deployed` brings it back.
 
-## Running Polaris
+## Installing Polaris on a server
 
-Each [release](https://github.com/widentonline/wident-polaris-rs/releases) carries Polaris built
-for Linux, `arm64` and `x86_64` (glibc 2.34 or newer: Debian 12, Ubuntu 22.04 and later). It is one
-file with the dashboard inside: the server needs no Rust, no Node and no build tools.
+One Polaris per server runs the queues of every application on it. Each
+[release](https://github.com/widentonline/wident-polaris-rs/releases) carries it built for Linux,
+`arm64` and `x86_64` (glibc 2.34 or newer: Debian 12, Ubuntu 22.04 and later), as one file with
+the dashboard inside: the server needs no Rust, no Node and no build tools. Every step below runs
+as root, once.
+
+### 1. Its own user
+
+Polaris runs as a user of its own, `polaris`, which is no site's and never root, and starts each
+application's workers as the user that owns the application's folder, as Forge runs a site's
+Horizon as the site's user. One `sudo` rule allows it for every user but root, so a site added
+later needs nothing on the server:
+
+```bash
+useradd --system --user-group --create-home --home-dir /home/polaris --shell /usr/sbin/nologin polaris
+cat > /etc/sudoers.d/polaris <<'SUDO'
+Defaults:polaris !syslog, !use_pty, !pam_session
+polaris ALL=(ALL, !root) NOPASSWD:SETENV: ALL
+SUDO
+chmod 440 /etc/sudoers.d/polaris && visudo -cf /etc/sudoers.d/polaris
+```
+
+Polaris goes further than the rule: it runs an application only as a user from `POLARIS_MIN_UID`
+(1000) up, so never as root nor a system user such as `mysql` or `www-data`, and it has to be able
+to read the application's folder, as Forge's site folders are. An application whose folder belongs
+to `polaris` itself runs directly, without `sudo`. `POLARIS_KEY` reaches the workers through
+`sudo --preserve-env`, never their command line, which every user on the server can read.
+
+### 2. The binary
 
 ```bash
 V=v0.2.2; A=$(uname -m | sed 's/aarch64/arm64/')
+cd /tmp
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/wident-polaris-$V-linux-$A.tar.gz
 curl -fsSLO https://github.com/widentonline/wident-polaris-rs/releases/download/$V/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf wident-polaris-$V-linux-$A.tar.gz
-mkdir -p ~/app && mv wident-polaris-$V-linux-$A/wident-polaris ~/app/ && cd ~/app
+install -d -o polaris -g polaris -m 750 /home/polaris/app
+install -o polaris -g polaris -m 755 wident-polaris-$V-linux-$A/wident-polaris /home/polaris/app/
 ```
 
-That runs as Polaris's own user (see [One Polaris for every site](#one-polaris-for-every-site)).
-Then the `.env` below, and once:
+### 3. Its settings
+
+`10.0.0.5` stands for the server's private address: the dashboard and the applications reach
+Polaris there, and it is never exposed publicly.
 
 ```bash
-./wident-polaris key:generate            # fills APP_KEY
-./wident-polaris migrate --force
-./wident-polaris user:create you@example.com   # prints the password once
-./wident-polaris token:create laptop           # for the desktop app; printed once
-./wident-polaris serve --host=10.0.0.5 --port=8090
+cat > /home/polaris/app/.env <<ENV
+APP_ENV=production
+APP_URL=http://10.0.0.5:8090
+DATABASE_URL=sqlite:///home/polaris/app/polaris.sqlite?mode=rwc
+POLARIS_KEY=$(openssl rand -hex 32)
+POLARIS_ALLOWED_DIRS=/home
+SERVER_SHUTDOWN_TIMEOUT=320
+ENV
+chown polaris:polaris /home/polaris/app/.env && chmod 600 /home/polaris/app/.env
 ```
 
-`serve` runs under Supervisor (on Forge, a daemon) with a stop wait longer than the longest job,
-so a restart lets the workers finish.
+SQLite needs nothing else. For MySQL or PostgreSQL, create a database and a user of its own for
+Polaris and set `DATABASE_URL=mysql://polaris:password@host:3306/polaris` (or `postgres://...`);
+the release carries all three drivers. The password is part of a URL, so a character such as
+`@ : / # ? %` in it is percent-encoded. [Every setting](#every-setting) is listed below.
 
-To update, from Polaris's folder:
+### 4. Its database and first user
 
 ```bash
-./wident-polaris update            # shows the newest release's notes and asks before changing anything
-./wident-polaris update --check    # only shows them
-./wident-polaris update --version=v0.2.2
+cd /home/polaris/app
+sudo -u polaris ./wident-polaris key:generate                  # fills APP_KEY
+sudo -u polaris ./wident-polaris migrate --force
+sudo -u polaris ./wident-polaris user:create you@example.com   # prints the password once
+sudo -u polaris ./wident-polaris token:create laptop           # optional, for the desktop app; printed once
+```
+
+### 5. Running it
+
+```bash
+cat > /etc/systemd/system/wident-polaris.service <<'UNIT'
+[Unit]
+Description=Wident Polaris
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=polaris
+Group=polaris
+WorkingDirectory=/home/polaris/app
+ExecStart=/home/polaris/app/wident-polaris serve --host=10.0.0.5 --port=8090
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=330
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload && systemctl enable --now wident-polaris && systemctl status wident-polaris --no-pager
+```
+
+`--host` is the private address of step 3. The stop signal goes to Polaris alone
+(`KillMode=mixed`), which gives its workers `SERVER_SHUTDOWN_TIMEOUT` seconds to finish their jobs
+before stopping the rest; systemd's own wait has to be longer still, or it kills Polaris first. So:
+each pool's `stop_timeout` (300 by default) < `SERVER_SHUTDOWN_TIMEOUT` (320) < `TimeoutStopSec`
+(330). A Forge daemon is not the place for it: Forge runs daemons as `forge` or a site's user, and
+Polaris has to run as `polaris`.
+
+### 6. Signing in, and the applications
+
+Open `http://10.0.0.5:8090` and sign in with the user of step 4. Then each application gets the
+connector ([Installing the connector](#installing-the-connector)), with `POLARIS_URL` set to
+`APP_URL` and the same `POLARIS_KEY` as Polaris's `.env`, a `polaris.toml`, and
+`polaris:deployed` at the end of its deploy ([Deployment](#deployment)). Its first deploy
+registers it, and its workers show on the dashboard.
+
+`sudo -u polaris ./wident-polaris polaris:apps`, in `/home/polaris/app`, lists the applications
+registered and what is wrong with any of them.
+
+### Updating
+
+```bash
+cd /home/polaris/app
+sudo -u polaris ./wident-polaris update            # shows the newest release's notes and asks before changing anything
+sudo -u polaris ./wident-polaris update --check    # only shows them
+sudo -u polaris ./wident-polaris update --version=v0.2.2
 ```
 
 It shows the release notes and their link on GitHub, warns when the release is a new minor
 version (which may change `polaris.toml` or what the connectors send), lists what it will do, and
 asks; the answer is no unless you say yes. Then it downloads the build for the server, checks it
 against `SHA256SUMS`, puts it in place keeping the old binary as `wident-polaris.old`, runs the
-migrations (putting the old binary back if they fail), and restarts `serve`, whose workers finish
-the jobs they are on. `--force` skips the question, for scripts.
+migrations (putting the old binary back if they fail), and stops `serve`, whose workers finish the
+jobs they are on; systemd (`Restart=always`) starts it again on the new binary. `--force` skips the question, for scripts.
 
-To build it yourself instead:
+### Every setting
 
-```bash
-git clone --branch v0.2.2 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
-cd apps/desktop && npm ci && npm run build && cd ../..
-cargo build --release -p wident-polaris
-```
-
-The dashboard is embedded in the binary at build time, which is why it is built first. In its
-folder, Polaris reads a `.env` like any Laravel Rust application:
+Polaris reads a `.env` in its folder like any Laravel Rust application:
 
 ```dotenv
 APP_KEY=base64:...
 APP_URL=http://10.0.0.5:8090
-DATABASE_URL=postgres://polaris@localhost/polaris
+DATABASE_URL=mysql://polaris:secret@10.0.1.2:3306/polaris   # mysql, postgres or sqlite: the release carries all three
 
 POLARIS_KEY=                       # at least 32 characters: openssl rand -hex 32
 POLARIS_ALLOWED_DIRS=/home         # where applications may run from; Polaris's home when empty
@@ -374,64 +464,15 @@ answering, no worker running, or workers that keep exiting. A problem is told on
 checks in a row, so a deploy's restart stays quiet; again every `POLARIS_NOTIFY_REPEAT_MINUTES`
 while it lasts; and once more when it is gone. Errors in the last hour show on the dashboard only.
 
-```bash
-wident-polaris migrate --force
-wident-polaris user:create you@example.com    # prints a password for the web dashboard
-wident-polaris token:create laptop            # prints a token for the desktop app
-wident-polaris serve --host=10.0.0.5 --port=8090
-wident-polaris polaris:apps                   # the applications registered, and what is wrong
-```
-
-As a Forge daemon, or with systemd:
-
-```ini
-[Unit]
-Description=Wident Polaris
-After=network.target
-
-[Service]
-WorkingDirectory=/home/polaris/app
-ExecStart=/home/polaris/app/wident-polaris serve --host=10.0.0.5 --port=8090
-KillSignal=SIGTERM
-TimeoutStopSec=330
-Restart=always
-User=polaris
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`TimeoutStopSec` is the part worth copying, with `SERVER_SHUTDOWN_TIMEOUT` in Polaris's `.env`.
-When Polaris stops it gives its workers `SERVER_SHUTDOWN_TIMEOUT` seconds to finish their jobs, 20
-unless set, and then stops the rest; the daemon's stop wait has to be longer still, or Supervisor
-or systemd kills Polaris first. So: each pool's `stop_timeout` (300 by default) <
-`SERVER_SHUTDOWN_TIMEOUT` (320) < `TimeoutStopSec` or Forge's stop wait (330).
-
-### One Polaris for every site
-
-Forge gives each site a user of its own, and its Horizon ran as that user. Polaris keeps it so:
-it runs as a user of its own, `polaris`, which is no site's and never root, and starts each
-application's processes as the user that owns the application's folder, through `sudo`. One rule
-allows it for every user but root, so a site added later needs nothing on the server:
+### Building it yourself
 
 ```bash
-# as root, once
-useradd --system --user-group --create-home --home-dir /home/polaris --shell /bin/bash polaris
-cat > /etc/sudoers.d/polaris <<'SUDO'
-Defaults:polaris !syslog, !use_pty, !pam_session
-polaris ALL=(ALL, !root) NOPASSWD:SETENV: ALL
-SUDO
-chmod 440 /etc/sudoers.d/polaris && visudo -cf /etc/sudoers.d/polaris
+git clone --branch v0.2.2 https://github.com/widentonline/wident-polaris-rs && cd wident-polaris-rs
+cd apps/desktop && npm ci && npm run build && cd ../..
+cargo build --release -p wident-polaris
 ```
 
-Polaris itself goes further than the rule: it runs an application only as a user from
-`POLARIS_MIN_UID` (1000) up, so never as root nor a system user such as `mysql` or `www-data`,
-and it has to be able to read the application's folder, as Forge's site folders are. Without the
-rule, `polaris:deployed` is refused with the lines above in its message. An application whose
-folder belongs to `polaris` itself runs directly, without `sudo`.
-
-`POLARIS_KEY` reaches the workers through `sudo --preserve-env`, never their command line, which
-every user on the server can read.
+The dashboard is embedded in the binary at build time, which is why it is built first.
 
 ### What keeps it safe
 

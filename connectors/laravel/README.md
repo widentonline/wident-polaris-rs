@@ -45,8 +45,8 @@ about its queues. It adds no tables, no dashboard route and no gate.
 composer require wident/polaris-connector:^0.2
 ```
 
-The package registers itself. Its version follows the Polaris server's: `0.1.x` of the connector
-works with Polaris `0.1.x`. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+The package registers itself. Its version follows the Polaris server's: `0.2.x` of the connector
+works with Polaris `0.2.x`. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 Then the `.env`, the same on every application of a server but for the name:
 
@@ -113,11 +113,28 @@ $FORGE_PHP artisan polaris:deployed
 ```
 
 It goes after `migrate`: Polaris restarts the workers the moment it hears from it, and a worker
-started before the migrations would run the new code against the old schema.
+started before the migrations would run the new code against the old schema. Leave it bare:
+`2>/dev/null || true` after it hides a refusal, and the old workers go on running the old code
+while the deploy reports success. On Forge's zero-downtime deploys it runs in the new release,
+before `$ACTIVATE_RELEASE()`.
 
-**Remove Horizon when this goes in.** Turn off Forge's _Restarting Laravel Horizon workers_ phase
-and delete the Horizon daemon. Polaris owns the workers now, and two supervisors reading one queue
-is twice the workers anyone planned for.
+### Moving off Horizon
+
+Polaris owns the workers now, and two supervisors reading one queue is twice the workers anyone
+planned for, so Horizon goes in the same deploy:
+
+1. `polaris.toml` from `config/horizon.php`: one `[[workers]]` per supervisor, with its queues,
+   `balance`, `processes`/`max_processes`, `memory`, `timeout` and `tries`, and `[waits]` from its
+   `waits`.
+2. `composer remove laravel/horizon`, then delete `config/horizon.php`,
+   `app/Providers/HorizonServiceProvider.php` and its line in `bootstrap/providers.php`, and the
+   `horizon:snapshot` entry in the schedule.
+3. In the deploy script, `polaris:deployed` in place of `horizon:terminate`; turn off Forge's
+   _Restarting Laravel Horizon workers_ phase.
+4. In Forge, delete the Horizon daemon (`php artisan horizon`) once the deploy has gone out.
+
+To take an application off later, as when a site is shut down, run `php artisan polaris:leave` in
+it before deleting it: its workers finish their jobs and stop.
 
 **Pausing needs a shared cache.** Polaris pauses a queue with `queue:pause` and resumes it with
 `queue:resume`, both run in the application. The flag lives in the cache, so with the `array`
@@ -169,7 +186,7 @@ exists.
 
 ## Status
 
-v0.2.2. Tested on Laravel 13 with the `database` queue driver, against a running Polaris. Not on Packagist yet.
+v0.2.2. Runs in production with the `redis` queue driver, and is tested with the `database` one, against a running Polaris. Not on Packagist yet.
 
 ## License
 
